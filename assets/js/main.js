@@ -737,6 +737,7 @@ function togglePreview() {
     preview = mountPreview(dock, {
       get: () => ({ doc: state.doc, solved: state.solved }),
       touch() { scheduleSave(); },
+      history() { pushUndo(); },
     });
   } else {
     preview?.destroy();

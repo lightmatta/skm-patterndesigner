@@ -76,6 +76,9 @@ function knitforge_document(array $doc): array
     if (!isset($doc['charts']) || !is_array($doc['charts']) || array_is_list($doc['charts'])) {
         $doc['charts'] = new stdClass();
     }
+    if (isset($doc['fits']) && is_array($doc['fits']) && array_is_list($doc['fits'])) {
+        $doc['fits'] = new stdClass();
+    }
     if (!isset($doc['sizes']) || !is_array($doc['sizes']) || $doc['sizes'] === []) {
         knitforge_json(['error' => 'Choose at least one size.'], 422);
     }

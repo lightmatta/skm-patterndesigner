@@ -81,7 +81,7 @@ function torsoField(body, y0, y1) {
   return { rad, y0, y1, yBins, aBins };
 }
 
-function sampleRadius(field, y, angle) {
+export function sampleRadius(field, y, angle) {
   const { rad, y0, y1, yBins, aBins } = field;
   const fy = Math.max(0, Math.min(yBins - 1.001, ((y - y0) / Math.max(1, y1 - y0)) * (yBins - 1)));
   let fa = ((angle + Math.PI) / (Math.PI * 2)) * aBins;
@@ -237,8 +237,7 @@ function collarRadius(body) {
   return samples.length ? samples[Math.floor(samples.length * 0.35)] : 6;
 }
 
-function projectTorso(body, hem, shoulderY, ease, neck, cardigan) {
-  const field = torsoField(body, hem, shoulderY + 4);
+function projectTorso(body, hem, shoulderY, ease, neck, cardigan, field) {
   const neckR = collarRadius(body);
   const cols = 49;
   const rows = 36;
@@ -318,17 +317,6 @@ function projectSleeve(body, path, side, ease, topRadius, cuffRadius) {
   return finishMesh(pos, uv, cols, rows);
 }
 
-function mergeGeom(a, b) {
-  const shift = a.pos.length / 3;
-  return {
-    pos: a.pos.concat(b.pos),
-    nor: a.nor.concat(b.nor),
-    tan: a.tan.concat(b.tan),
-    uv: a.uv.concat(b.uv),
-    idx: a.idx.concat(b.idx.map((index) => index + shift)),
-  };
-}
-
 export function drapeGarment(body, doc, solved) {
   const fin = solved.finished || {};
   const ease = Math.max(0.7, (Number(solved.easeCm) || 0) / (2 * Math.PI) + 0.55);
@@ -337,35 +325,66 @@ export function drapeGarment(body, doc, solved) {
   const length = fin.bodyLength || Math.max(18, shoulderY * 0.42);
   const hem = shoulderY - length;
   const neck = necklineOf(doc.settings?.neckline);
-  const torso = projectTorso(body, hem, shoulderY, ease, neck, doc.closure === "cardigan");
+  const field = torsoField(body, hem, shoulderY + 4);
+  const torso = projectTorso(body, hem, shoulderY, ease, neck, doc.closure === "cardigan", field);
   const sleeveLength = fin.sleeveLength || length * 0.9;
+  const upperArm = Math.max(2.2, (fin.upperArm || 28) / (2 * Math.PI));
+  const wrist = Math.max(1.4, (fin.wrist || 16) / (2 * Math.PI));
   const sleeves = [-1, 1].map((side) => {
     const shoulder = side < 0 ? marks.shoulderR : marks.shoulderL;
     const elbow = side < 0 ? marks.elbowR : marks.elbowL;
-    const wrist = side < 0 ? marks.wristR : marks.wristL;
-    const path = scalePath([shoulder, elbow, wrist], sleeveLength);
+    const wristPoint = side < 0 ? marks.wristR : marks.wristL;
+    const path = scalePath([shoulder, elbow, wristPoint], sleeveLength);
     const region = side < 0 ? 2 : 1;
-    return projectSleeve(
-      body,
-      path,
-      region,
-      ease,
-      Math.max(2.2, (fin.upperArm || 28) / (2 * Math.PI)),
-      Math.max(1.4, (fin.wrist || 16) / (2 * Math.PI)),
-    );
+    const geom = projectSleeve(body, path, region, ease, upperArm, wrist);
+    const id = side < 0 ? "sleeveR" : "sleeveL";
+    return { id, path, geom };
   });
   const raglan = doc.construction === "raglan" || doc.construction === "hybrid" ? 1 : 0;
   const yoke = doc.construction === "circular_yoke" ? 1 : 0;
   const chest = fin.chest || body.chest || 90;
+  const sleevePart = (entry) => ({
+    id: entry.id,
+    role: "sleeve",
+    cols: 22,
+    rows: 28,
+    geom: entry.geom,
+    grid: gridOf((fin.upperArm || 28) * 1.15, sleeveLength, solved.gauge),
+    seam: 1,
+    raglan: 0,
+    yoke: 0,
+    underV: 0,
+    shoulderV: 1,
+    yokeV: 1,
+  });
   return {
     metrics: {
       height: body.height || body.stature || shoulderY,
       chestRx: (body.chest || chest) / (2 * Math.PI),
       ease,
     },
+    surface: {
+      ease,
+      field,
+      arms: sleeves.map((entry) => ({
+        id: entry.id,
+        path: entry.path,
+        topRadius: upperArm,
+        cuffRadius: wrist,
+      })),
+      targets: {
+        bodyLength: length,
+        chest: fin.chest || chest,
+        sleeveLength,
+        upperArm: fin.upperArm || 28,
+      },
+    },
     parts: [
       {
+        id: "body",
         role: "body",
+        cols: 49,
+        rows: 36,
         geom: torso,
         grid: gridOf(chest, length, solved.gauge),
         seam: doc.method === "seamless" ? 0.35 : 1,
@@ -375,17 +394,8 @@ export function drapeGarment(body, doc, solved) {
         shoulderV: 0.98,
         yokeV: Math.max(0.55, 1 - (fin.yokeDepth || fin.armhole || 18) / Math.max(10, length)),
       },
-      {
-        role: "sleeve",
-        geom: mergeGeom(sleeves[0], sleeves[1]),
-        grid: gridOf((fin.upperArm || 28) * 1.15, sleeveLength, solved.gauge),
-        seam: 1,
-        raglan: 0,
-        yoke: 0,
-        underV: 0,
-        shoulderV: 1,
-        yokeV: 1,
-      },
+      sleevePart(sleeves[0]),
+      sleevePart(sleeves[1]),
     ],
   };
 }

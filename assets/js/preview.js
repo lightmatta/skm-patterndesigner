@@ -2,6 +2,20 @@ import { BODY_FORMS } from "./sizeCharts.js";
 import { buildPreviewModel, garmentTextures } from "./GarmentDrapeEngine.js";
 import { loadAnnyBody } from "./annyBody.js";
 import { buildYarnAtlas } from "./yarnAtlas.js";
+import {
+  applyFit,
+  bakeFit,
+  controlsForPreview,
+  dragHandles,
+  ensureFit,
+  relaxStep,
+  restPoint,
+  restTargets,
+  setLifted,
+  slidePoint,
+  snapPoints,
+  snapSeams,
+} from "./fitEdit.js";
 
 /**
  * Orbit preview. The dress form is lofted from the size chart, and the
@@ -9,13 +23,19 @@ import { buildYarnAtlas } from "./yarnAtlas.js";
  * garment centre. Zooming in samples a yarn-fibre atlas and its normal map.
  */
 export function mountPreview(dock, api) {
-  dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-hud"></div>`;
+  dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-hud"></div><div class="preview-fit"></div>`;
   const canvas = dock.querySelector("canvas");
   const hud = dock.querySelector(".preview-hud");
+  const fitBar = dock.querySelector(".preview-fit");
   const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
   const camera = { yaw: 0.55, pitch: 0.22, distance: 120, fov: 0.72, panX: 0, panY: 0, fitted: false, key: "" };
   let dragging = null;
   let buffers = null;
+  let session = null;
+  let editing = false;
+  let selection = [];
+  let relaxFrame = 0;
+  let lastMvp = null;
   const abort = new AbortController();
   const listen = { signal: abort.signal };
 
@@ -41,6 +61,12 @@ export function mountPreview(dock, api) {
   installYarn(null);
 
   const program = link(gl, VERT, FRAG);
+  const markerProgram = link(gl, MARKER_VERT, MARKER_FRAG);
+  const markerLocs = {
+    pos: gl.getAttribLocation(markerProgram, "aPos"),
+    mvp: gl.getUniformLocation(markerProgram, "uMvp"),
+    color: gl.getUniformLocation(markerProgram, "uColor"),
+  };
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const log = gl.getProgramInfoLog(program) || "The 3D preview could not start.";
     hud.textContent = log;
@@ -109,7 +135,11 @@ export function mountPreview(dock, api) {
     const model = buildPreviewModel(doc, solved, annyBody);
     const textures = garmentTextures(doc, solved);
     const geoms = [model.mannequin.geom, ...model.garment.parts.map((part) => part.geom)];
-    centerGeoms(geoms);
+    const rest = new Map();
+    model.garment.parts.forEach((part) => {
+      if (part.cols && part.rows) rest.set(part.id, Float32Array.from(part.geom.pos));
+    });
+    const center = centerGeoms(geoms);
     buffers = {
       body: meshFrom(gl, model.mannequin.geom, null, null),
       garment: model.garment.parts.map((part) => {
@@ -121,6 +151,25 @@ export function mountPreview(dock, api) {
       }),
       height: model.mannequin.metrics.height,
     };
+    session = null;
+    if (model.surface) {
+      session = {
+        surface: model.surface,
+        center,
+        parts: model.garment.parts.filter((part) => part.cols && part.rows).map((part) => ({
+          id: part.id,
+          cols: part.cols,
+          rows: part.rows,
+          rest: rest.get(part.id),
+        })),
+      };
+      session.targets = restTargets(session.parts, session.surface);
+      const { doc: live, solved: liveSolved } = api.get();
+      if (editing) ensureFit(live, liveSolved.sizeCode, session.parts);
+      const controls = controlsForPreview(liveFit(), editing);
+      if (controls) syncGarment(controls.handles);
+    }
+    selection = selection.filter((id) => liveFit()?.handles?.some((handle) => handle.id === id));
     if (camera.source !== model.source) {
       camera.distance = model.source === "anny" ? 340 : 118;
       camera.source = model.source;
@@ -132,7 +181,45 @@ export function mountPreview(dock, api) {
       camera.size = solved.sizeCode;
     }
     paintHud(doc);
+    paintFit();
     draw();
+  }
+
+  function liveFit() {
+    const { doc, solved } = api.get();
+    if (!solved || !doc.fits || Array.isArray(doc.fits)) return null;
+    return doc.fits[solved.sizeCode] || null;
+  }
+
+  function syncGarment(handles) {
+    if (!session || !buffers) return;
+    const posed = applyFit(session.parts, handles, session.surface);
+    posed.forEach((mesh) => {
+      const item = buffers.garment.find((entry) => entry.part.id === mesh.id);
+      if (!item) return;
+      const pos = new Float32Array(mesh.pos.length);
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i] = mesh.pos[i] - session.center[0];
+        pos[i + 1] = mesh.pos[i + 1] - session.center[1];
+        pos[i + 2] = mesh.pos[i + 2] - session.center[2];
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, item.mesh.pos);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+      gl.bindBuffer(gl.ARRAY_BUFFER, item.mesh.nor);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.nor);
+      gl.bindBuffer(gl.ARRAY_BUFFER, item.mesh.tan);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.tan);
+    });
+  }
+
+  function handlePoint(handle) {
+    const part = session.parts.find((item) => item.id === handle.part);
+    const rest = restPoint(part, handle);
+    return [
+      rest[0] + handle.offset[0] - session.center[0],
+      rest[1] + handle.offset[1] - session.center[1],
+      rest[2] + handle.offset[2] - session.center[2],
+    ];
   }
 
   function paintHud(doc) {
@@ -148,6 +235,35 @@ export function mountPreview(dock, api) {
       <button type="button" class="size-tab ${visible ? "on" : ""}" data-preview="body">${visible ? "Hide body form" : "Show body form"}</button>
       <label class="preview-note">Opacity <input data-preview="opacity" type="range" min="0.15" max="1" step="0.05" value="${opacity}"></label>
       <label class="preview-note">Tone <input data-preview="tone" type="color" value="${tone}"></label>`;
+  }
+
+  function paintFit() {
+    if (!fitBar) return;
+    if (!session) {
+      fitBar.innerHTML = "";
+      return;
+    }
+    const fit = liveFit();
+    const controls = editing ? fit : null;
+    const selected = new Set(selection);
+    const seams = [];
+    controls?.handles?.forEach((handle) => {
+      if (!selected.has(handle.id)) return;
+      const key = `${handle.part}:${handle.seam}`;
+      if (!seams.includes(key)) seams.push(key);
+    });
+    const twoSeams = seams.length === 2 && seams[0].split(":")[0] !== seams[1].split(":")[0];
+    const chosen = controls?.handles?.filter((handle) => selected.has(handle.id)) || [];
+    const twoPoints = chosen.length === 2 && chosen[0].part !== chosen[1].part;
+    const lifted = chosen.length > 0 && chosen.every((handle) => handle.lifted);
+    const baked = Boolean(fit?.bake);
+    fitBar.innerHTML = `<button type="button" class="size-tab ${editing ? "on" : ""}" data-fit="edit">${editing ? "Close edit" : "Edit fit"}</button>
+      <button type="button" class="size-tab" data-fit="lift" ${editing && chosen.length ? "" : "disabled"}>${lifted ? "Drop" : "Lift"}</button>
+      <button type="button" class="size-tab" data-fit="snap-seams" ${editing && twoSeams ? "" : "disabled"}>Snap seams</button>
+      <button type="button" class="size-tab" data-fit="snap-points" ${editing && twoPoints ? "" : "disabled"}>Snap points</button>
+      <button type="button" class="size-tab" data-fit="relax" ${editing ? "" : "disabled"}>Relax</button>
+      <button type="button" class="size-tab" data-fit="bake" ${editing ? "" : "disabled"}>Bake fit</button>
+      <span class="preview-note">${editing ? "Drag a handle to slide the cloth. Lift keeps a point off the body." : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
   }
 
   function draw() {
@@ -194,6 +310,68 @@ export function mountPreview(dock, api) {
       gl.uniform1f(locs.yokeV, part.yokeV);
       paintMesh(gl, locs, mesh);
     });
+    lastMvp = mvp;
+    if (editing && session) drawMarkers(mvp);
+  }
+
+  function pickEdit(event) {
+    if (!editing || !session || !lastMvp) return null;
+    const fit = liveFit();
+    if (!fit) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    let best = null;
+    fit.handles.forEach((handle) => {
+      const screen = projectPoint(canvas, handlePoint(handle), lastMvp);
+      const dist = Math.hypot(screen.x - x, screen.y - y);
+      if (dist < 16 && (!best || dist < best.dist)) best = { dist, ids: [handle.id] };
+    });
+    if (best) return best;
+    const seams = new Map();
+    fit.handles.forEach((handle) => {
+      const key = `${handle.part}:${handle.seam}`;
+      if (!seams.has(key)) seams.set(key, []);
+      seams.get(key).push(handle);
+    });
+    seams.forEach((group) => {
+      const ordered = group.slice().sort((a, b) => a.gu + a.gv - (b.gu + b.gv));
+      for (let i = 0; i < ordered.length - 1; i++) {
+        const a = projectPoint(canvas, handlePoint(ordered[i]), lastMvp);
+        const b = projectPoint(canvas, handlePoint(ordered[i + 1]), lastMvp);
+        const dist = segmentDistance(x, y, a, b);
+        if (dist < 12 && (!best || dist < best.dist)) best = { dist, ids: ordered.map((handle) => handle.id) };
+      }
+    });
+    return best;
+  }
+
+  function drawMarkers(mvp) {
+    const fit = liveFit();
+    if (!fit || !gl.getProgramParameter(markerProgram, gl.LINK_STATUS)) return;
+    gl.useProgram(markerProgram);
+    gl.uniformMatrix4fv(markerLocs.mvp, false, mvp);
+    const selected = new Set(selection);
+    const seams = new Map();
+    fit.handles.forEach((handle) => {
+      const key = `${handle.part}:${handle.seam}`;
+      if (!seams.has(key)) seams.set(key, []);
+      seams.get(key).push(handle);
+    });
+    seams.forEach((group) => {
+      const on = group.some((handle) => selected.has(handle.id));
+      const line = [];
+      group.sort((a, b) => a.gu + a.gv - (b.gu + b.gv)).forEach((handle) => {
+        line.push(...handlePoint(handle));
+      });
+      paintMarker(gl, markerLocs, line, gl.LINE_STRIP, on ? [0.86, 0.42, 0.16, 1] : [0.22, 0.4, 0.78, 0.95]);
+    });
+    fit.handles.forEach((handle) => {
+      const on = selected.has(handle.id);
+      const color = handle.lifted ? (on ? [0.9, 0.28, 0.16, 1] : [0.86, 0.52, 0.16, 1]) : (on ? [0.95, 0.48, 0.18, 1] : [0.24, 0.45, 0.86, 1]);
+      const worldPerPx = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
+      paintMarker(gl, markerLocs, gem(handlePoint(handle), Math.max(1.4, worldPerPx * 7)), gl.TRIANGLES, color);
+    });
   }
 
   hud.addEventListener("click", (event) => {
@@ -228,14 +406,42 @@ export function mountPreview(dock, api) {
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
-    dragging = { button: event.button, x: event.clientX, y: event.clientY, ...camera };
+    const hit = event.button === 0 ? pickEdit(event) : null;
+    if (hit) {
+      const fit = liveFit();
+      if (event.shiftKey) {
+        const ids = new Set(selection);
+        hit.ids.forEach((id) => { if (ids.has(id)) ids.delete(id); else ids.add(id); });
+        selection = [...ids];
+      } else if (!hit.ids.every((id) => selection.includes(id)) || selection.length !== hit.ids.length) {
+        selection = hit.ids;
+      }
+      dragging = { kind: "fit", moved: false, x: event.clientX, y: event.clientY, ids: selection.slice() };
+      paintFit();
+      draw();
+    } else {
+      dragging = { kind: "orbit", button: event.button, x: event.clientX, y: event.clientY, ...camera };
+    }
     canvas.setPointerCapture(event.pointerId);
   }, listen);
   canvas.addEventListener("pointermove", (event) => {
     if (!dragging) return;
     const dx = event.clientX - dragging.x;
     const dy = event.clientY - dragging.y;
-    if (dragging.button === 1) {
+    if (dragging.kind === "fit") {
+      dragging.x = event.clientX;
+      dragging.y = event.clientY;
+      if (!dragging.moved) {
+        dragging.moved = true;
+        api.history?.();
+      }
+      const fit = liveFit();
+      const anchor = fit?.handles?.find((handle) => handle.id === dragging.ids[0]);
+      if (fit && anchor && (dx || dy)) {
+        dragHandles(fit, session.parts, session.surface, dragging.ids, worldDelta(camera, canvas, dx, dy, handlePoint(anchor)));
+        syncGarment(fit.handles);
+      }
+    } else if (dragging.button === 1) {
       camera.panX = dragging.panX + dx * 0.08;
       camera.panY = dragging.panY - dy * 0.08;
     } else {
@@ -244,7 +450,86 @@ export function mountPreview(dock, api) {
     }
     draw();
   }, listen);
-  canvas.addEventListener("pointerup", () => { dragging = null; }, listen);
+  canvas.addEventListener("pointerup", () => {
+    if (dragging?.kind === "fit") api.touch?.();
+    dragging = null;
+  }, listen);
+  fitBar.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-fit]");
+    if (!button || button.disabled || !session) return;
+    event.stopPropagation();
+    const { doc, solved } = api.get();
+    const action = button.dataset.fit;
+    if (action === "edit") {
+      relaxFrame += 1;
+      editing = !editing;
+      selection = [];
+      if (editing) ensureFit(doc, solved.sizeCode, session.parts);
+      const controls = controlsForPreview(liveFit(), editing);
+      syncGarment(controls ? controls.handles : []);
+      paintFit();
+      draw();
+      return;
+    }
+    const fit = ensureFit(doc, solved.sizeCode, session.parts);
+    if (action === "lift") {
+      api.history?.();
+      const chosen = fit.handles.filter((handle) => selection.includes(handle.id));
+      const lift = chosen.some((handle) => !handle.lifted);
+      if (lift) setLifted(fit, selection, true);
+      else {
+        chosen.forEach((handle) => {
+          const part = session.parts.find((item) => item.id === handle.part);
+          const rest = restPoint(part, handle);
+          const seated = slidePoint(session.surface, handle, [
+            rest[0] + handle.offset[0], rest[1] + handle.offset[1], rest[2] + handle.offset[2],
+          ]);
+          handle.offset = [seated[0] - rest[0], seated[1] - rest[1], seated[2] - rest[2]];
+          handle.lifted = false;
+        });
+      }
+    }
+    if (action === "snap-points" && selection.length === 2) {
+      api.history?.();
+      snapPoints(fit, session.parts, session.surface, selection[0], selection[1]);
+    }
+    if (action === "snap-seams") {
+      const seams = [...new Set(fit.handles.filter((handle) => selection.includes(handle.id)).map((handle) => `${handle.part}:${handle.seam}`))];
+      if (seams.length === 2) {
+        api.history?.();
+        snapSeams(fit, session.parts, session.surface, seams[0], seams[1]);
+      }
+    }
+    if (action === "relax") {
+      api.history?.();
+      const token = ++relaxFrame;
+      const step = () => {
+        if (token !== relaxFrame) return;
+        const moved = relaxStep(fit, session.parts, session.surface, session.targets);
+        syncGarment(fit.handles);
+        draw();
+        if (moved > 0.18) requestAnimationFrame(step);
+        else {
+          fit.handles.forEach((handle) => { handle.lifted = false; });
+          syncGarment(fit.handles);
+          draw();
+          paintFit();
+          api.touch?.();
+        }
+      };
+      step();
+      return;
+    }
+    if (action === "bake") {
+      api.history?.();
+      bakeFit(fit);
+      api.touch?.();
+    }
+    syncGarment(fit.handles);
+    paintFit();
+    draw();
+    api.touch?.();
+  }, listen);
   canvas.addEventListener("auxclick", (event) => { if (event.button === 1) event.preventDefault(); }, listen);
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -345,6 +630,7 @@ function centerGeoms(geoms) {
       geom.pos[i + 2] -= cz;
     }
   });
+  return [cx, cy, cz];
 }
 
 function paintMesh(gl, locs, mesh) {
@@ -477,9 +763,97 @@ function hexRgb(hex) {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+function cameraBasis(camera) {
+  const cp = Math.cos(camera.pitch);
+  const eye = [
+    camera.panX + Math.sin(camera.yaw) * cp * camera.distance,
+    camera.panY + Math.sin(camera.pitch) * camera.distance,
+    Math.cos(camera.yaw) * cp * camera.distance,
+  ];
+  const target = [camera.panX, camera.panY, 0];
+  const back = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+  const right = normalize(cross([0, 1, 0], back));
+  const up = cross(back, right);
+  return { eye, right, up };
+}
+
+function worldDelta(camera, canvas, dx, dy, point) {
+  const basis = cameraBasis(camera);
+  const dist = Math.hypot(basis.eye[0] - point[0], basis.eye[1] - point[1], basis.eye[2] - point[2]) || camera.distance;
+  const scale = 2 * Math.tan((camera.fov || 0.72) / 2) * dist / Math.max(1, canvas.clientHeight);
+  return [
+    basis.right[0] * dx * scale - basis.up[0] * dy * scale,
+    basis.right[1] * dx * scale - basis.up[1] * dy * scale,
+    basis.right[2] * dx * scale - basis.up[2] * dy * scale,
+  ];
+}
+
+function projectPoint(canvas, point, mvp) {
+  const x = mvp[0] * point[0] + mvp[4] * point[1] + mvp[8] * point[2] + mvp[12];
+  const y = mvp[1] * point[0] + mvp[5] * point[1] + mvp[9] * point[2] + mvp[13];
+  const w = mvp[3] * point[0] + mvp[7] * point[1] + mvp[11] * point[2] + mvp[15];
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (x / w * 0.5 + 0.5) * rect.width,
+    y: (-y / w * 0.5 + 0.5) * rect.height,
+  };
+}
+
+function segmentDistance(x, y, a, b) {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const len = abx * abx + aby * aby || 1;
+  let t = ((x - a.x) * abx + (y - a.y) * aby) / len;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(x - (a.x + abx * t), y - (a.y + aby * t));
+}
+
+function paintMarker(gl, locs, positions, mode, color) {
+  const data = positions instanceof Float32Array ? positions : new Float32Array(positions);
+  if (data.length < 6) return;
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+  gl.enableVertexAttribArray(locs.pos);
+  gl.vertexAttribPointer(locs.pos, 3, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(locs.color, color[0], color[1], color[2], color[3]);
+  gl.drawArrays(mode, 0, data.length / 3);
+  gl.deleteBuffer(buf);
+}
+
+function gem(center, radius) {
+  const [x, y, z] = center;
+  const v = [
+    [x, y + radius, z],
+    [x, y - radius, z],
+    [x + radius, y, z],
+    [x - radius, y, z],
+    [x, y, z + radius],
+    [x, y, z - radius],
+  ];
+  const faces = [[0, 2, 4], [0, 4, 3], [0, 3, 5], [0, 5, 2], [1, 4, 2], [1, 3, 4], [1, 5, 3], [1, 2, 5]];
+  const out = [];
+  faces.forEach((face) => face.forEach((index) => out.push(...v[index])));
+  return out;
+}
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 }
+
+const MARKER_VERT = `
+attribute vec3 aPos;
+uniform mat4 uMvp;
+void main() {
+  gl_Position = uMvp * vec4(aPos, 1.0);
+}`;
+
+const MARKER_FRAG = `
+precision mediump float;
+uniform vec4 uColor;
+void main() {
+  gl_FragColor = uColor;
+}`;
 
 const VERT = `
 attribute vec3 aPos;

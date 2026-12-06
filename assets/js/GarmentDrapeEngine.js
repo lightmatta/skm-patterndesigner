@@ -147,6 +147,7 @@ export function buildPreviewModel(doc, solved, annyBody = null) {
       source: "anny",
       mannequin: { geom: annyGeom(annyBody), metrics: { height: annyBody.height || annyBody.stature } },
       garment,
+      surface: garment.surface,
     };
   }
   const mannequin = buildMannequin(solved, form);
