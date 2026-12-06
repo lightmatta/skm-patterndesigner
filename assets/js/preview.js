@@ -1,5 +1,6 @@
 import { BODY_FORMS } from "./sizeCharts.js";
 import { buildPreviewModel, garmentTextures } from "./GarmentDrapeEngine.js";
+import { loadAnnyBody } from "./annyBody.js";
 import { buildYarnAtlas } from "./yarnAtlas.js";
 
 /**
@@ -86,7 +87,9 @@ export function mountPreview(dock, api) {
     return doc.settings;
   }
 
-  function refresh() {
+  let request = 0;
+  async function refresh() {
+    const ticket = ++request;
     const { doc, solved } = api.get();
     if (!solved) return;
     resize();
@@ -95,8 +98,15 @@ export function mountPreview(dock, api) {
     if (camera.key !== key) {
       camera.key = key;
     }
+    let annyBody = null;
+    try {
+      annyBody = await loadAnnyBody(form, solved.sizeCode);
+    } catch (error) {
+      console.error(error);
+    }
+    if (ticket !== request) return;
     release(gl, buffers);
-    const model = buildPreviewModel(doc, solved);
+    const model = buildPreviewModel(doc, solved, annyBody);
     const textures = garmentTextures(doc, solved);
     const geoms = [model.mannequin.geom, ...model.garment.parts.map((part) => part.geom)];
     centerGeoms(geoms);
@@ -111,8 +121,9 @@ export function mountPreview(dock, api) {
       }),
       height: model.mannequin.metrics.height,
     };
-    if (!camera.fitted) {
-      camera.distance = 118;
+    if (camera.source !== model.source) {
+      camera.distance = model.source === "anny" ? 340 : 118;
+      camera.source = model.source;
       camera.fitted = true;
     }
     if (camera.size !== solved.sizeCode) {

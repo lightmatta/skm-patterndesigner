@@ -10,6 +10,8 @@ import { CLASSIC_MOTIFS } from "../assets/js/motifs.js";
 import { SIZE_CHARTS } from "../assets/js/sizeCharts.js";
 import { buildMannequin } from "../assets/js/MannequinBuilder.js";
 import { buildGarmentGeometry } from "../assets/js/GarmentDrapeEngine.js";
+import { drapeGarment } from "../assets/js/panelDrape.js";
+import { readFileSync } from "node:fs";
 import { copyRepeatsToSize } from "../assets/js/repeats.js";
 
 const failures = [];
@@ -246,6 +248,31 @@ check(draped.metrics.chestRx > woman.metrics.chestRx, "garment sits outside the 
 check(draped.parts.length === 2 && draped.parts[0].geom.idx.length > 100, "draped body and sleeves");
 const maxIndex = Math.max(...draped.parts[0].geom.idx, ...woman.geom.idx);
 check(maxIndex < 65535 && maxIndex < woman.geom.pos.length / 3, "preview meshes fit a 16-bit index");
+
+const bodies = JSON.parse(readFileSync(new URL("../assets/bodies/manifest.json", import.meta.url)));
+check(bodies.bodies["unisex/2y"].stature < bodies.bodies["unisex/M"].stature, "Anny child is shorter than the adult");
+check(Math.abs(bodies.bodies["female/M"].chest - 96) < 12, `Anny female M chest ${bodies.bodies["female/M"].chest}`);
+check(bodies.bodies["male/M"].landmarks.shoulderL[0] > bodies.bodies["female/M"].landmarks.shoulderL[0] * 0.8, "Anny bodies include shoulder landmarks");
+const cylinder = { pos: [], regions: new Uint8Array(64), landmarks: {
+  shoulderL: [16, 58, 0], shoulderR: [-16, 58, 0],
+  elbowL: [28, 40, 4], elbowR: [-28, 40, 4],
+  wristL: [36, 22, 8], wristR: [-36, 22, 8],
+  neck: [0, 64, 0],
+}};
+for (let i = 0; i < 64; i++) {
+  const y = (i % 8) * 8;
+  const ang = Math.floor(i / 8) * (Math.PI / 4);
+  cylinder.pos.push(Math.sin(ang) * 15, y, Math.cos(ang) * 15);
+}
+const shell = drapeGarment(cylinder, defaultDocument({ sizes: ["M"], activeSize: "M" }), solveProject(defaultDocument({ sizes: ["M"], activeSize: "M" })));
+const front = shell.parts[0].geom.pos;
+let outside = 0;
+for (let i = 1; i < front.length; i += 3 * 20) {
+  const radius = Math.hypot(front[i - 1], front[i + 1]);
+  if (radius > 15.2) outside += 1;
+}
+check(outside > 5, "projected panels sit outside the body");
+check(shell.parts[0].geom.idx.length > 100 && shell.parts[1].geom.idx.length > 100, "Anny drape builds a body and sleeves");
 
 const graded = defaultDocument({ sizes: ["M", "L"], activeSize: "M" });
 graded.library = [

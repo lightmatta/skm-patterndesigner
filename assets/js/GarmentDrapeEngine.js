@@ -7,6 +7,8 @@
 import { paintChartPair } from "./sim.js";
 import { loftArms, loftTorso, buildMannequin } from "./MannequinBuilder.js";
 import { resolveBody } from "./sizeCharts.js";
+import { annyGeom } from "./annyBody.js";
+import { drapeGarment } from "./panelDrape.js";
 
 function necklineOf(id) {
   if (id === "v") return { front: 8, all: 0.15, scale: 1 };
@@ -136,9 +138,18 @@ export function garmentTextures(doc, solved) {
   return { body, sleeve };
 }
 
-export function buildPreviewModel(doc, solved) {
+export function buildPreviewModel(doc, solved, annyBody = null) {
   const form = doc.settings?.bodyForm || "unisex";
+  if (annyBody) {
+    const garment = drapeGarment(annyBody, doc, solved);
+    return {
+      form,
+      source: "anny",
+      mannequin: { geom: annyGeom(annyBody), metrics: { height: annyBody.height || annyBody.stature } },
+      garment,
+    };
+  }
   const mannequin = buildMannequin(solved, form);
   const garment = buildGarmentGeometry(doc, solved, form);
-  return { form, mannequin, garment };
+  return { form, source: "loft", mannequin, garment };
 }
