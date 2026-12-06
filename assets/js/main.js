@@ -13,6 +13,7 @@ import { analyzeFloats, compileProject } from "./compiler.js";
 import { mountCad } from "./cad.js";
 import { mountEditor } from "./editor.js";
 import { mountPreview } from "./preview.js";
+import { ensureClassicLibrary } from "./motifs.js";
 import { applyBind, inspectorHtml } from "./inspector.js";
 
 const HISTORY_LIMIT = 20;
@@ -216,6 +217,7 @@ async function openProject(id) {
   state.id = id;
   state.doc = payload.document;
   if (!state.doc.charts || Array.isArray(state.doc.charts)) state.doc.charts = {};
+  ensureClassicLibrary(state.doc);
   if (!Array.isArray(state.doc.library)) state.doc.library = [];
   state.doc.library.forEach((item) => {
     if (!item || !item.cells || Array.isArray(item.cells)) item.cells = {};
@@ -729,7 +731,10 @@ function togglePreview() {
   dock.hidden = !state.preview;
   if (state.preview) {
     preview?.destroy();
-    preview = mountPreview(dock, { get: () => ({ doc: state.doc, solved: state.solved }) });
+    preview = mountPreview(dock, {
+      get: () => ({ doc: state.doc, solved: state.solved }),
+      touch() { scheduleSave(); },
+    });
   } else {
     preview?.destroy();
     preview = null;

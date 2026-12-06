@@ -6,6 +6,10 @@ import {
   solveAll,
 } from "../assets/js/engine.js";
 import { compileProject, analyzeFloats, colourAt, findRepeat, speakRow, symbolAt } from "../assets/js/compiler.js";
+import { CLASSIC_MOTIFS } from "../assets/js/motifs.js";
+import { SIZE_CHARTS } from "../assets/js/sizeCharts.js";
+import { buildMannequin } from "../assets/js/MannequinBuilder.js";
+import { buildGarmentGeometry } from "../assets/js/GarmentDrapeEngine.js";
 
 const failures = [];
 function check(cond, message) {
@@ -206,6 +210,41 @@ const shaping = raglanSolved.panels.front.shaping[0].textBottomUp;
 const paired = shaping.match(/Decrease (\d+) sts at each end \((\d+) sts in total\)/);
 if (paired) check(Number(paired[1]) * 2 === Number(paired[2]), `decrease wording ${shaping}`);
 check(frontCounts[0] - (paired ? Number(paired[2]) : 0) > 0, `decrease exceeds cast-on: ${shaping}`);
+
+check(CLASSIC_MOTIFS.length >= 24, `classic motifs ${CLASSIC_MOTIFS.length}`);
+check(CLASSIC_MOTIFS.filter((item) => item.kind === "cables").length >= 8, "aran cable motifs");
+check(CLASSIC_MOTIFS.filter((item) => item.kind === "colours").length >= 8, "norwegian colour motifs");
+check(CLASSIC_MOTIFS.filter((item) => item.kind === "stitches").length >= 8, "gansey stitch motifs");
+check(CLASSIC_MOTIFS.every((item) => item.cols > 0 && item.rows > 0 && Object.keys(item.cells).length > 0), "classic motifs have cells");
+check(SIZE_CHARTS.child["6y"] && SIZE_CHARTS.teen["14y"] && SIZE_CHARTS.female.M && SIZE_CHARTS.male.M, "size chart blocks");
+check(SIZE_CHARTS.female.M.waist < SIZE_CHARTS.male.M.waist, "adult female waist is narrower than male");
+check(SIZE_CHARTS.female.M.hip > SIZE_CHARTS.male.M.hip, "adult female hip is wider than male");
+
+function meshHeight(geom) {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 1; i < geom.pos.length; i += 3) {
+    minY = Math.min(minY, geom.pos[i]);
+    maxY = Math.max(maxY, geom.pos[i]);
+  }
+  return maxY - minY;
+}
+const childDoc = defaultDocument({ sizes: ["2y"], activeSize: "2y" });
+const adultDoc = defaultDocument({ sizes: ["M"], activeSize: "M" });
+const childSolved = solveProject(childDoc);
+const adultSolved = solveProject(adultDoc);
+const childForm = buildMannequin(childSolved, "unisex");
+const woman = buildMannequin(adultSolved, "female");
+const man = buildMannequin(adultSolved, "male");
+check(meshHeight(childForm.geom) < meshHeight(woman.geom), "child dress form is shorter than adult");
+check(woman.metrics.waistRx < man.metrics.waistRx, "female waist is narrower in the form");
+check(woman.metrics.bustZ > man.metrics.bustZ, "female bust projects more than male");
+check(man.metrics.shoulderRx > woman.metrics.shoulderRx, "male shoulders are broader");
+const draped = buildGarmentGeometry(adultDoc, adultSolved, "female");
+check(draped.metrics.chestRx > woman.metrics.chestRx, "garment sits outside the dress form");
+check(draped.parts.length === 2 && draped.parts[0].geom.idx.length > 100, "draped body and sleeves");
+const maxIndex = Math.max(...draped.parts[0].geom.idx, ...woman.geom.idx);
+check(maxIndex < 65535 && maxIndex < woman.geom.pos.length / 3, "preview meshes fit a 16-bit index");
 
 if (failures.length) {
   console.error(`SELF-CHECK FAILED (${failures.length})`);

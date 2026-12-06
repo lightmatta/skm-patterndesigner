@@ -1,6 +1,7 @@
 import { chartKey } from "./engine.js";
 import { analyzeFloats, effectiveMask, suggestPalettes, symbolAt } from "./compiler.js";
 import { CABLE_FLIP, STITCHES, STITCH_GROUPS, SHORTCUTS, cableCode } from "./stitches.js";
+import { ensureClassicLibrary } from "./motifs.js";
 import { drawEditor } from "./sim.js";
 
 export function mountEditor(stage, rail, api) {
@@ -182,9 +183,7 @@ export function mountEditor(stage, rail, api) {
   }
 
   function library() {
-    const doc = state().doc;
-    if (!Array.isArray(doc.library)) doc.library = [];
-    return doc.library;
+    return ensureClassicLibrary(state().doc);
   }
 
   function motifs() {
@@ -238,16 +237,23 @@ export function mountEditor(stage, rail, api) {
 
   function libraryHtml() {
     const list = motifs();
-    const motif = selectedMotif();
+    const classic = list.filter((item) => item.classic);
+    const own = list.filter((item) => !item.classic);
+    if (!list.some((item) => item.id === motifId)) motifId = classic[0]?.id || own[0]?.id || null;
+    const motif = list.find((item) => item.id === motifId) || null;
     const axisName = { both: "All over", x: "Left to right", y: "Top to bottom" };
     const placed = placements().map((item) => {
       const source = library().find((motifItem) => motifItem.id === item.motifId);
       return { ...item, name: source?.name || "Repeat" };
     });
+    const motifButton = (item) => `<li><button type="button" data-motif="${item.id}" class="${item.id === motifId ? "on" : ""}">${escapeHtml(item.group ? `${item.group} · ` : "")}${escapeHtml(item.name)} · ${item.cols}×${item.rows}</button></li>`;
     return `<h3>Repeat library</h3>
-      <p class="hint">Design motifs here, then place any of them on the garment. Each placement has its own direction.</p>
+      <p class="hint">Choose a classic motif or paint your own, then place it on the garment. Each placement has its own direction.</p>
+      <h3>Classic motifs</h3>
+      <ul class="motif-list">${classic.length ? classic.map(motifButton).join("") : "<li>None for this editor.</li>"}</ul>
       <button type="button" data-act="new-motif">New repeat</button>
-      <ul class="motif-list">${list.length ? list.map((item) => `<li><button type="button" data-motif="${item.id}" class="${item.id === motifId ? "on" : ""}">${escapeHtml(item.name)} · ${item.cols}×${item.rows}</button></li>`).join("") : "<li>No repeats yet.</li>"}</ul>
+      <h3>Your repeats</h3>
+      <ul class="motif-list">${own.length ? own.map(motifButton).join("") : "<li>No repeats of your own yet.</li>"}</ul>
       ${motif ? `<label class="field"><span>Name</span><input data-motif-name value="${escapeHtml(motif.name)}"></label>
         <div class="repeat-fields">
           <label>Wide<input data-motif-field="cols" type="number" min="1" max="48" step="1" value="${motif.cols}"></label>

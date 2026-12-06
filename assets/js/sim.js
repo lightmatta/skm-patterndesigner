@@ -38,6 +38,55 @@ export function paintTexture(doc, panel, sizeCode, mode, cellOverride) {
   return canvas;
 }
 
+function stitchByte(symbol) {
+  if (!symbol || symbol === "ns") return 8;
+  if (symbol === "cont" || symbol.startsWith("C") || symbol.startsWith("T")) return 210;
+  if (symbol.startsWith("p")) return 120;
+  if (symbol === "k" || symbol === "ktbl") return 48;
+  return 78;
+}
+
+export function paintChartPair(doc, panel, sizeCode) {
+  const mask = effectiveMask(doc, panel, sizeCode);
+  const rows = mask.length || 1;
+  const sequences = mask.map((spans) => {
+    const cells = [];
+    (spans || []).forEach(([a, b]) => {
+      for (let c = a; c <= b; c++) cells.push(c);
+    });
+    return cells;
+  });
+  const maxCount = Math.max(1, ...sequences.map((cells) => cells.length));
+  const cell = Math.max(4, Math.min(8, Math.floor(1024 / Math.max(maxCount, rows))));
+  const color = document.createElement("canvas");
+  const symbolCanvas = document.createElement("canvas");
+  color.width = symbolCanvas.width = Math.max(2, maxCount * cell);
+  color.height = symbolCanvas.height = Math.max(2, rows * cell);
+  const ctx = color.getContext("2d");
+  const sctx = symbolCanvas.getContext("2d");
+  const yarns = doc.yarns || [];
+  const ground = liftColour(yarns[0]?.hex || "#c8c8c8");
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, 0, color.width, color.height);
+  sctx.fillStyle = "#300000";
+  sctx.fillRect(0, 0, symbolCanvas.width, symbolCanvas.height);
+  for (let row = 0; row < rows; row++) {
+    const cells = sequences[row];
+    if (!cells.length) continue;
+    const y = (rows - 1 - row) * cell;
+    const w = color.width / cells.length;
+    cells.forEach((col, index) => {
+      const symbol = symbolAt(doc, panel, sizeCode, row, col, mask);
+      const yarn = yarns[colourAt(doc, sizeCode, panel.key, row, col)] || yarns[0] || { hex: ground, texture: "solid" };
+      drawGarmentStitch(ctx, index * w, y, w, cell, symbol, yarn, row, col);
+      const byte = stitchByte(symbol).toString(16).padStart(2, "0");
+      sctx.fillStyle = `#${byte}0000`;
+      sctx.fillRect(index * w, y, w + 0.5, cell + 0.5);
+    });
+  }
+  return { color, symbol: symbolCanvas };
+}
+
 export function paintGarmentTexture(doc, panel, sizeCode) {
   const mask = effectiveMask(doc, panel, sizeCode);
   const rows = mask.length || 1;

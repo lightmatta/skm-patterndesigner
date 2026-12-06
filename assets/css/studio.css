@@ -112,7 +112,9 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.02e
 .preview-dock[hidden] { display: none; }
 .preview-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .preview-hud { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; max-height: 46%; overflow: auto; }
-.preview-note { font-size: 0.75rem; color: var(--muted); background: rgba(255,255,255,0.88); border-radius: 999px; padding: 0.25rem 0.55rem; }
+.preview-note { font-size: 0.75rem; color: var(--muted); background: rgba(255,255,255,0.88); border-radius: 999px; padding: 0.25rem 0.55rem; display: inline-flex; align-items: center; gap: 0.35rem; }
+.preview-hud select, .preview-hud input[type="color"] { background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.preview-hud input[type="range"] { width: 5.5rem; }
 .rail { border-left: 1px solid var(--line); background: var(--bg-elev); overflow: auto; padding: 0.9rem 1rem 2rem; }
 .rail-head h2 { margin: 0; }
 .rail-head p, .hint, .kicker { color: var(--muted); font-size: 0.86rem; }
@@ -188,7 +190,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.02e
 .repeat-fields label { display: grid; gap: 0.15rem; font-size: 0.75rem; color: var(--muted); }
 .repeat-fields input { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 0.3rem 0.4rem; }
 .repeat-canvas { width: 100%; height: 140px; margin: 0.45rem 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: crosshair; touch-action: none; }
-.motif-list { list-style: none; margin: 0.35rem 0 0.8rem; padding: 0; display: grid; gap: 0.35rem; }
+.motif-list { list-style: none; margin: 0.35rem 0 0.8rem; padding: 0; display: grid; gap: 0.35rem; max-height: 240px; overflow: auto; }
 .motif-list button { width: 100%; text-align: left; }
 .motif-list li.placed { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem; align-items: center; }
 .motif-list li.placed span { grid-column: 1 / -1; font-size: 0.82rem; }

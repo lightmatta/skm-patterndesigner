@@ -1,15 +1,17 @@
-import { paintGarmentTexture } from "./sim.js";
+import { BODY_FORMS } from "./sizeCharts.js";
+import { buildPreviewModel, garmentTextures } from "./GarmentDrapeEngine.js";
 
 /**
- * Orbit preview of the solved garment. Left drag rotates, the wheel zooms,
- * and the middle button pans. The texture is the live stitch and colour chart.
+ * Orbit preview. The dress form is lofted from the size chart, and the
+ * knitted shell sits over it by the pattern ease. Zooming in shows a
+ * stitch bump map at the garment gauge.
  */
 export function mountPreview(dock, api) {
   dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-hud"></div>`;
   const canvas = dock.querySelector("canvas");
   const hud = dock.querySelector(".preview-hud");
   const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
-  const camera = { yaw: 0.7, pitch: 0.35, distance: 90, panX: 0, panY: 8 };
+  const camera = { yaw: 0.55, pitch: 0.22, distance: 120, panX: 0, panY: 30, fitted: false, key: "" };
   let dragging = null;
   let buffers = null;
   const abort = new AbortController();
@@ -22,16 +24,31 @@ export function mountPreview(dock, api) {
 
   const program = link(gl, VERT, FRAG);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    hud.textContent = "The 3D preview could not start.";
+    const log = gl.getProgramInfoLog(program) || "The 3D preview could not start.";
+    hud.textContent = log;
     return { refresh() {}, destroy() { abort.abort(); dock.innerHTML = ""; } };
   }
   const locs = {
     pos: gl.getAttribLocation(program, "aPos"),
     nor: gl.getAttribLocation(program, "aNor"),
+    tan: gl.getAttribLocation(program, "aTan"),
     uv: gl.getAttribLocation(program, "aUv"),
     mvp: gl.getUniformLocation(program, "uMvp"),
     tex: gl.getUniformLocation(program, "uTex"),
+    symbol: gl.getUniformLocation(program, "uSymbol"),
     light: gl.getUniformLocation(program, "uLight"),
+    fill: gl.getUniformLocation(program, "uFill"),
+    textured: gl.getUniformLocation(program, "uTextured"),
+    bump: gl.getUniformLocation(program, "uBump"),
+    color: gl.getUniformLocation(program, "uColor"),
+    alpha: gl.getUniformLocation(program, "uAlpha"),
+    grid: gl.getUniformLocation(program, "uGrid"),
+    seam: gl.getUniformLocation(program, "uSeam"),
+    raglan: gl.getUniformLocation(program, "uRaglan"),
+    yoke: gl.getUniformLocation(program, "uYoke"),
+    underV: gl.getUniformLocation(program, "uUnderV"),
+    shoulderV: gl.getUniformLocation(program, "uShoulderV"),
+    yokeV: gl.getUniformLocation(program, "uYokeV"),
   };
 
   function resize() {
@@ -44,41 +61,131 @@ export function mountPreview(dock, api) {
     gl.viewport(0, 0, canvas.width, canvas.height);
   }
 
+  function settings() {
+    const { doc } = api.get();
+    doc.settings = doc.settings || {};
+    return doc.settings;
+  }
+
   function refresh() {
     const { doc, solved } = api.get();
     if (!solved) return;
     resize();
-    dropMesh(gl, buffers?.body);
-    dropMesh(gl, buffers?.sleeve);
+    const form = doc.settings?.bodyForm || "unisex";
+    const key = `${form}|${doc.construction}|${doc.method}|${solved.easeCm}|${doc.settings?.neckline}`;
+    if (camera.key !== key) {
+      camera.key = key;
+    }
+    release(gl, buffers);
+    const model = buildPreviewModel(doc, solved);
+    const textures = garmentTextures(doc, solved);
     buffers = {
-      body: meshFrom(gl, bodyGeometry(solved), bodyTexture(doc, solved)),
-      sleeve: meshFrom(gl, sleeveGeometry(solved), sleeveTexture(doc, solved)),
+      body: meshFrom(gl, model.mannequin.geom, null, null),
+      garment: model.garment.parts.map((part) => {
+        const maps = part.role === "sleeve" ? textures.sleeve : textures.body;
+        return {
+          mesh: meshFrom(gl, part.geom, maps?.color, maps?.symbol),
+          part,
+        };
+      }),
+      height: model.mannequin.metrics.height,
     };
-    const span = Math.max(solved.finished.bodyLength, solved.finished.sleeveLength, 40);
     if (!camera.fitted) {
-      camera.distance = span * 1.35;
-      camera.panY = solved.finished.bodyLength * 0.42;
+      camera.distance = 118;
       camera.fitted = true;
     }
-    hud.innerHTML = `<span class="preview-note">Drag to rotate · scroll to zoom · middle mouse to pan</span>${doc.sizes.map((size) => `<button type="button" class="size-tab ${size.code === doc.activeSize ? "on" : ""}" data-act="size" data-size="${escapeHtml(size.code)}">${escapeHtml(size.code)}</button>`).join("")}`;
+    if (camera.size !== solved.sizeCode) {
+      camera.panY = buffers.height * 0.46;
+      camera.panX = 0;
+      camera.size = solved.sizeCode;
+    }
+    paintHud(doc);
     draw();
+  }
+
+  function paintHud(doc) {
+    const form = doc.settings?.bodyForm || "unisex";
+    const visible = doc.settings?.bodyVisible !== false;
+    const tone = doc.settings?.bodyTone || "#d7d0c4";
+    const opacity = doc.settings?.bodyOpacity ?? 1;
+    hud.innerHTML = `<span class="preview-note">Drag to rotate · scroll to zoom · middle mouse to pan</span>
+      ${doc.sizes.map((size) => `<button type="button" class="size-tab ${size.code === doc.activeSize ? "on" : ""}" data-act="size" data-size="${escapeHtml(size.code)}">${escapeHtml(size.code)}</button>`).join("")}
+      <label class="preview-note">Form
+        <select data-preview="form">${BODY_FORMS.map((item) => `<option value="${item.id}" ${item.id === form ? "selected" : ""}>${item.name}</option>`).join("")}</select>
+      </label>
+      <button type="button" class="size-tab ${visible ? "on" : ""}" data-preview="body">${visible ? "Hide body form" : "Show body form"}</button>
+      <label class="preview-note">Opacity <input data-preview="opacity" type="range" min="0.15" max="1" step="0.05" value="${opacity}"></label>
+      <label class="preview-note">Tone <input data-preview="tone" type="color" value="${tone}"></label>`;
   }
 
   function draw() {
     if (!buffers) return;
+    const { doc } = api.get();
+    const visible = doc.settings?.bodyVisible !== false;
+    const tone = hexRgb(doc.settings?.bodyTone || "#d7d0c4");
+    const opacity = Number(doc.settings?.bodyOpacity ?? 1);
     gl.enable(gl.DEPTH_TEST);
-    gl.clearColor(0.97, 0.97, 0.97, 1);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(0.965, 0.965, 0.965, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const aspect = canvas.width / Math.max(1, canvas.height);
-    const view = look(camera);
-    const proj = perspective(0.9, aspect, 1, 800);
-    const mvp = multiply(proj, view);
+    const mvp = multiply(perspective(0.72, aspect, 0.4, 900), look(camera));
     gl.useProgram(program);
     gl.uniformMatrix4fv(locs.mvp, false, mvp);
-    gl.uniform3f(locs.light, 0.35, 0.85, 0.45);
-    paintMesh(gl, locs, buffers.body);
-    paintMesh(gl, locs, buffers.sleeve);
+    gl.uniform3f(locs.light, 0.32, 0.86, 0.42);
+    gl.uniform3f(locs.fill, -0.55, 0.25, -0.35);
+    if (visible) {
+      gl.uniform1f(locs.textured, 0);
+      gl.uniform1f(locs.bump, 0);
+      gl.uniform1f(locs.alpha, opacity);
+      gl.uniform3f(locs.color, tone[0], tone[1], tone[2]);
+      gl.uniform1f(locs.seam, 0);
+      paintMesh(gl, locs, buffers.body);
+    }
+    gl.uniform1f(locs.textured, 1);
+    gl.uniform1f(locs.bump, 8.0);
+    gl.uniform1f(locs.alpha, 1);
+    buffers.garment.forEach(({ mesh, part }) => {
+      gl.uniform2f(locs.grid, part.grid[0], part.grid[1]);
+      gl.uniform1f(locs.seam, part.seam);
+      gl.uniform1f(locs.raglan, part.raglan);
+      gl.uniform1f(locs.yoke, part.yoke);
+      gl.uniform1f(locs.underV, part.underV);
+      gl.uniform1f(locs.shoulderV, part.shoulderV);
+      gl.uniform1f(locs.yokeV, part.yokeV);
+      paintMesh(gl, locs, mesh);
+    });
   }
+
+  hud.addEventListener("click", (event) => {
+    const control = event.target.closest("[data-preview]");
+    if (!control || control.dataset.preview !== "body") return;
+    event.stopPropagation();
+    const current = settings();
+    current.bodyVisible = current.bodyVisible === false;
+    draw();
+    paintHud(api.get().doc);
+    api.touch?.();
+  }, listen);
+  hud.addEventListener("change", (event) => {
+    const kind = event.target.dataset.preview;
+    if (!kind) return;
+    const current = settings();
+    if (kind === "form") current.bodyForm = event.target.value;
+    if (kind === "tone") current.bodyTone = event.target.value;
+    if (kind === "opacity") current.bodyOpacity = Number(event.target.value);
+    if (kind === "form") refresh();
+    else draw();
+    api.touch?.();
+  }, listen);
+  hud.addEventListener("input", (event) => {
+    if (event.target.dataset.preview !== "opacity" && event.target.dataset.preview !== "tone") return;
+    const current = settings();
+    if (event.target.dataset.preview === "opacity") current.bodyOpacity = Number(event.target.value);
+    if (event.target.dataset.preview === "tone") current.bodyTone = event.target.value;
+    draw();
+  }, listen);
 
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.button !== 1) return;
@@ -95,7 +202,7 @@ export function mountPreview(dock, api) {
       camera.panY = dragging.panY - dy * 0.08;
     } else {
       camera.yaw = dragging.yaw + dx * 0.01;
-      camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch + dy * 0.01));
+      camera.pitch = Math.max(-1.15, Math.min(1.15, dragging.pitch + dy * 0.01));
     }
     draw();
   }, listen);
@@ -103,7 +210,7 @@ export function mountPreview(dock, api) {
   canvas.addEventListener("auxclick", (event) => { if (event.button === 1) event.preventDefault(); }, listen);
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
-    camera.distance = Math.max(18, Math.min(280, camera.distance * (event.deltaY < 0 ? 0.92 : 1.08)));
+    camera.distance = Math.max(12, Math.min(420, camera.distance * (event.deltaY < 0 ? 0.92 : 1.08)));
     draw();
   }, { passive: false, signal: abort.signal });
   window.addEventListener("resize", () => { resize(); draw(); }, listen);
@@ -114,187 +221,46 @@ export function mountPreview(dock, api) {
     refresh,
     destroy() {
       abort.abort();
-      dropMesh(gl, buffers?.body);
-      dropMesh(gl, buffers?.sleeve);
+      release(gl, buffers);
       dock.innerHTML = "";
     },
   };
 }
 
-function bodyGeometry(solved) {
-  const fin = solved.finished;
-  const yoke = Math.max(4, fin.yokeDepth || fin.armhole || fin.bodyLength * 0.28);
-  const chestR = Math.max(4, fin.chest / (2 * Math.PI));
-  const neckR = Math.max(2, Math.min(chestR * 0.72, fin.neck / (2 * Math.PI)));
-  const body = Math.max(8, fin.bodyLength - yoke);
-  const lower = cylinder(chestR, chestR, 0, body, 28, { start: true });
-  const upper = cylinder(chestR, neckR * 0.72, body, fin.bodyLength, 28, {});
-  return merge(lower, upper);
-}
-
-function sleeveGeometry(solved) {
-  const fin = solved.finished;
-  const length = Math.max(8, Math.min(fin.sleeveLength * 0.58, fin.bodyLength * 0.7));
-  const shoulderR = Math.max(2.2, fin.upperArm / (2 * Math.PI));
-  const cuffR = Math.max(1.4, Math.min(shoulderR * 0.62, fin.wrist / (2 * Math.PI)));
-  const local = cylinder(cuffR, shoulderR, 0, length, 18, { start: true });
-  const yoke = Math.max(4, fin.yokeDepth || fin.armhole || 12);
-  const chestR = Math.max(4, fin.chest / (2 * Math.PI));
-  const neckR = Math.max(2, Math.min(chestR * 0.72, fin.neck / (2 * Math.PI)));
-  const left = placeSleeve(local, -1, chestR, neckR, fin.bodyLength, yoke, length);
-  const right = placeSleeve(local, 1, chestR, neckR, fin.bodyLength, yoke, length);
-  return merge(left, right);
-}
-
-function placeSleeve(geom, side, chestR, neckR, bodyLength, yoke, length) {
-  const dir = normalize([side * 0.72, -0.66, 0.12]);
-  let xAxis = normalize(cross(dir, [0, 0, 1]));
-  if (Math.hypot(xAxis[0], xAxis[1], xAxis[2]) < 0.001) xAxis = [1, 0, 0];
-  const zAxis = cross(xAxis, dir);
-  const attach = bodyLength - yoke * 0.55;
-  const taper = Math.max(0, Math.min(1, (attach - (bodyLength - yoke)) / yoke));
-  const radius = chestR + (neckR - chestR) * taper;
-  const origin = [side * radius * 0.92, attach, 0];
-  const pos = [];
-  const nor = [];
-  for (let i = 0; i < geom.pos.length; i += 3) {
-    const px = geom.pos[i];
-    const py = geom.pos[i + 1];
-    const pz = geom.pos[i + 2];
-    const along = length - py;
-    const nx = geom.nor[i];
-    const ny = geom.nor[i + 1];
-    const nz = geom.nor[i + 2];
-    pos.push(
-      origin[0] + xAxis[0] * px + dir[0] * along + zAxis[0] * pz,
-      origin[1] + xAxis[1] * px + dir[1] * along + zAxis[1] * pz,
-      origin[2] + xAxis[2] * px + dir[2] * along + zAxis[2] * pz,
-    );
-    nor.push(
-      xAxis[0] * nx - dir[0] * ny + zAxis[0] * nz,
-      xAxis[1] * nx - dir[1] * ny + zAxis[1] * nz,
-      xAxis[2] * nx - dir[2] * ny + zAxis[2] * nz,
-    );
-  }
-  return { pos, nor, uv: geom.uv.slice(), idx: geom.idx.slice() };
-}
-
-function cylinder(r0, r1, y0, y1, segments, caps = {}) {
-  const rings = 10;
-  const pos = [];
-  const nor = [];
-  const uv = [];
-  const idx = [];
-  for (let r = 0; r <= rings; r++) {
-    const t = r / rings;
-    const y = y0 + (y1 - y0) * t;
-    const radius = r0 + (r1 - r0) * t;
-    for (let s = 0; s <= segments; s++) {
-      const a = (s / segments) * Math.PI * 2;
-      const x = Math.cos(a) * radius;
-      const z = Math.sin(a) * radius;
-      pos.push(x, y, z);
-      const n = normalize([Math.cos(a), (r0 - r1) / Math.max(1, y1 - y0), Math.sin(a)]);
-      nor.push(n[0], n[1], n[2]);
-      uv.push(s / segments, t);
-    }
-  }
-  const stride = segments + 1;
-  for (let r = 0; r < rings; r++) {
-    for (let s = 0; s < segments; s++) {
-      const i = r * stride + s;
-      idx.push(i, i + 1, i + stride, i + 1, i + stride + 1, i + stride);
-    }
-  }
-  if (caps.start) addCap(pos, nor, uv, idx, y0, r0, segments, true);
-  if (caps.end) addCap(pos, nor, uv, idx, y1, r1, segments, false);
-  return { pos, nor, uv, idx };
-}
-
-function addCap(pos, nor, uv, idx, y, radius, segments, down) {
-  const base = pos.length / 3;
-  pos.push(0, y, 0);
-  nor.push(0, down ? -1 : 1, 0);
-  uv.push(0.5, down ? 0 : 1);
-  for (let s = 0; s <= segments; s++) {
-    const angle = (s / segments) * Math.PI * 2;
-    pos.push(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-    nor.push(0, down ? -1 : 1, 0);
-    uv.push(s / segments, down ? 0.02 : 0.98);
-  }
-  for (let s = 0; s < segments; s++) {
-    if (down) idx.push(base, base + 2 + s, base + 1 + s);
-    else idx.push(base, base + 1 + s, base + 2 + s);
-  }
-}
-
-function merge(a, b) {
-  const shift = a.pos.length / 3;
+function meshFrom(gl, geom, colorImage, symbolImage) {
   return {
-    pos: a.pos.concat(b.pos),
-    nor: a.nor.concat(b.nor),
-    uv: a.uv.concat(b.uv),
-    idx: a.idx.concat(b.idx.map((i) => i + shift)),
+    texture: textureOf(gl, colorImage || solidCanvas(), false),
+    symbol: textureOf(gl, symbolImage || solidCanvas("#303030"), true),
+    count: geom.idx.length,
+    pos: buffer(gl, new Float32Array(geom.pos)),
+    nor: buffer(gl, new Float32Array(geom.nor)),
+    tan: buffer(gl, new Float32Array(geom.tan)),
+    uv: buffer(gl, new Float32Array(geom.uv)),
+    idx: indexBuffer(gl, new Uint16Array(geom.idx)),
   };
 }
 
-function bodyTexture(doc, solved) {
-  if (solved.panels.yoke && !solved.panels.front && !solved.panels.back) {
-    return paintGarmentTexture(doc, solved.panels.yoke, solved.sizeCode);
-  }
-  const parts = ["frontL", "front", "frontR", "back"].map((key) => solved.panels[key]).filter(Boolean);
-  return composite(doc, solved, parts);
-}
-
-function sleeveTexture(doc, solved) {
-  const panel = solved.panels.sleeveL || solved.panels.sleeveR;
-  if (!panel) return paintSolid();
-  return paintGarmentTexture(doc, panel, solved.sizeCode);
-}
-
-function composite(doc, solved, panels) {
-  const textures = panels.map((panel) => paintGarmentTexture(doc, panel, solved.sizeCode));
+function solidCanvas(fill = "#d7d0c4") {
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(2, textures.reduce((n, item) => n + item.width, 0));
-  canvas.height = Math.max(2, ...textures.map((item) => item.height));
+  canvas.width = 2;
+  canvas.height = 2;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#e6e6e6";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  let x = 0;
-  textures.forEach((texture) => {
-    ctx.drawImage(texture, x, canvas.height - texture.height);
-    x += texture.width;
-  });
+  ctx.fillStyle = fill;
+  ctx.fillRect(0, 0, 2, 2);
   return canvas;
 }
 
-function paintSolid() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 4;
-  canvas.height = 4;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#d0d0d0";
-  ctx.fillRect(0, 0, 4, 4);
-  return canvas;
-}
-
-function meshFrom(gl, geom, image) {
+function textureOf(gl, image, nearest) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const filter = nearest ? gl.NEAREST : gl.LINEAR;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  return {
-    texture,
-    count: geom.idx.length,
-    pos: buffer(gl, new Float32Array(geom.pos)),
-    nor: buffer(gl, new Float32Array(geom.nor)),
-    uv: buffer(gl, new Float32Array(geom.uv)),
-    idx: indexBuffer(gl, new Uint16Array(geom.idx)),
-  };
+  return texture;
 }
 
 function paintMesh(gl, locs, mesh) {
@@ -304,6 +270,9 @@ function paintMesh(gl, locs, mesh) {
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nor);
   gl.enableVertexAttribArray(locs.nor);
   gl.vertexAttribPointer(locs.nor, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.tan);
+  gl.enableVertexAttribArray(locs.tan);
+  gl.vertexAttribPointer(locs.tan, 3, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
   gl.enableVertexAttribArray(locs.uv);
   gl.vertexAttribPointer(locs.uv, 2, gl.FLOAT, false, 0, 0);
@@ -311,14 +280,25 @@ function paintMesh(gl, locs, mesh) {
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, mesh.texture);
   gl.uniform1i(locs.tex, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, mesh.symbol);
+  gl.uniform1i(locs.symbol, 1);
   gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+}
+
+function release(gl, buffers) {
+  if (!buffers) return;
+  dropMesh(gl, buffers.body);
+  buffers.garment?.forEach((item) => dropMesh(gl, item.mesh));
 }
 
 function dropMesh(gl, mesh) {
   if (!mesh) return;
-  gl.deleteTexture(mesh.texture);
+  if (mesh.texture) gl.deleteTexture(mesh.texture);
+  if (mesh.symbol) gl.deleteTexture(mesh.symbol);
   gl.deleteBuffer(mesh.pos);
   gl.deleteBuffer(mesh.nor);
+  gl.deleteBuffer(mesh.tan);
   gl.deleteBuffer(mesh.uv);
   gl.deleteBuffer(mesh.idx);
 }
@@ -406,6 +386,13 @@ function normalize(v) {
   return [v[0] / len, v[1] / len, v[2] / len];
 }
 
+function hexRgb(hex) {
+  const raw = String(hex || "#d7d0c4").replace("#", "");
+  const n = parseInt(raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw, 16);
+  if (!Number.isFinite(n)) return [0.84, 0.82, 0.77];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 }
@@ -413,12 +400,15 @@ function escapeHtml(value) {
 const VERT = `
 attribute vec3 aPos;
 attribute vec3 aNor;
+attribute vec3 aTan;
 attribute vec2 aUv;
 uniform mat4 uMvp;
 varying vec3 vNor;
+varying vec3 vTan;
 varying vec2 vUv;
 void main() {
   vNor = aNor;
+  vTan = aTan;
   vUv = aUv;
   gl_Position = uMvp * vec4(aPos, 1.0);
 }`;
@@ -426,13 +416,87 @@ void main() {
 const FRAG = `
 precision mediump float;
 varying vec3 vNor;
+varying vec3 vTan;
 varying vec2 vUv;
 uniform sampler2D uTex;
+uniform sampler2D uSymbol;
 uniform vec3 uLight;
+uniform vec3 uFill;
+uniform vec3 uColor;
+uniform float uTextured;
+uniform float uBump;
+uniform float uAlpha;
+uniform vec2 uGrid;
+uniform float uSeam;
+uniform float uRaglan;
+uniform float uYoke;
+uniform float uUnderV;
+uniform float uShoulderV;
+uniform float uYokeV;
+
+float lineDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(0.0001, dot(ba, ba)), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+float stitchHeight(vec2 uv) {
+  vec2 g = vec2(uv.x * uGrid.x, uv.y * uGrid.y);
+  vec2 cell = (floor(g) + 0.5) / uGrid;
+  float id = texture2D(uSymbol, cell).r;
+  vec2 f = fract(g);
+  float edge = smoothstep(0.0, 0.06, f.x) * smoothstep(1.0, 0.94, f.x);
+  if (id < 0.12) return 0.08;
+  if (id > 0.7) {
+    float d1 = abs(f.y - mix(0.82, 0.18, f.x));
+    float d2 = abs(f.y - mix(0.18, 0.82, f.x));
+    return max(smoothstep(0.16, 0.02, d1), smoothstep(0.16, 0.02, d2)) * edge;
+  }
+  if (id > 0.38) {
+    float band = abs(f.y - 0.58);
+    return smoothstep(0.28, 0.02, band) * edge;
+  }
+  float vline = abs(f.y - (0.2 + abs(f.x - 0.5) * 1.2));
+  return (0.02 + smoothstep(0.2, 0.0, vline)) * edge;
+}
+
 void main() {
   vec3 n = normalize(vNor);
-  float ndot = max(0.0, dot(n, normalize(uLight)));
-  float shade = 0.78 + 0.32 * ndot;
-  vec4 tex = texture2D(uTex, vUv);
-  gl_FragColor = vec4(tex.rgb * shade, 1.0);
+  vec3 t = normalize(vTan);
+  vec3 b = normalize(cross(n, t));
+  if (uTextured > 0.5 && uBump > 0.0) {
+    vec2 e = vec2(1.0 / max(8.0, uGrid.x), 1.0 / max(8.0, uGrid.y));
+    float h = stitchHeight(vUv);
+    float hx = stitchHeight(vUv + vec2(e.x, 0.0)) - h;
+    float hy = stitchHeight(vUv + vec2(0.0, e.y)) - h;
+    n = normalize(n - t * hx * uBump - b * hy * uBump);
+  }
+  float key = max(0.0, dot(n, normalize(uLight)));
+  float fill = max(0.0, dot(n, normalize(uFill)));
+  float hemi = n.y * 0.5 + 0.5;
+  float shade = 0.46 + 0.42 * key + 0.14 * fill + 0.1 * hemi;
+  vec3 rgb = uColor;
+  if (uTextured > 0.5) {
+    rgb = texture2D(uTex, vUv).rgb;
+    float su = fract(vUv.x);
+    float side = min(su, min(1.0 - su, abs(su - 0.5)));
+    float seam = smoothstep(0.018, 0.0, side) * uSeam;
+    float shoulder = smoothstep(0.014, 0.0, abs(vUv.y - uShoulderV));
+    float yoke = uYoke * smoothstep(0.012, 0.0, abs(vUv.y - uYokeV));
+    vec2 neckL = vec2(0.18, 0.97);
+    vec2 neckR = vec2(0.32, 0.97);
+    vec2 pitL = vec2(0.02, uUnderV);
+    vec2 pitR = vec2(0.48, uUnderV);
+    float rag = min(lineDist(vUv, pitL, neckL), lineDist(vUv, pitR, neckR));
+    rag = min(rag, min(lineDist(vUv, vec2(0.52, uUnderV), vec2(0.68, 0.97)), lineDist(vUv, vec2(0.98, uUnderV), vec2(0.82, 0.97))));
+    float raglan = uRaglan * smoothstep(0.02, 0.0, rag);
+    float groove = clamp(max(max(seam, shoulder * 0.85), max(yoke, raglan)), 0.0, 1.0);
+    rgb *= mix(1.0, 0.62, groove);
+    float spec = pow(max(0.0, dot(n, normalize(uLight))), 48.0);
+    rgb += spec * 0.05;
+    float relief = stitchHeight(vUv);
+    rgb *= 0.58 + 0.7 * relief;
+  }
+  gl_FragColor = vec4(rgb * shade, uAlpha);
 }`;
