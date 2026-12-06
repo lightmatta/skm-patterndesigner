@@ -218,7 +218,11 @@ function schematic_page(PatternPdf $pdf, array $active, array $doc): void
         if (!$place || count($poly) < 3) {
             continue;
         }
-        set_hex_draw($pdf, (string) ($panel['colour'] ?? '#8a5a32'));
+        if (($panel['schematic']['type'] ?? '') === 'in-round') {
+            draw_round_schematic($pdf, $panel, $place, $x0, $y0, $bh, $scale);
+            continue;
+        }
+        set_hex_draw($pdf, (string) ($panel['colour'] ?? '#8a8a8a'));
         $pdf->SetLineWidth(0.4);
         $pts = [];
         foreach ($poly as $point) {
@@ -333,6 +337,56 @@ function float_page(PatternPdf $pdf, array $floats, array $doc): void
             $float['at'] ?? ''
         )));
     }
+}
+
+function draw_round_schematic(PatternPdf $pdf, array $panel, array $place, float $x0, float $y0, float $bh, float $scale): void
+{
+    $spec = $panel['schematic'];
+    $pdf->SetDrawColor(90, 90, 90);
+    $pdf->SetLineWidth(0.35);
+    $map = static function (float $x, float $y) use ($place, $x0, $y0, $bh, $scale): array {
+        return [
+            $x0 + ((float) $place['x'] + $x) * $scale,
+            $y0 + ($bh - ((float) $place['y'] + $y)) * $scale,
+        ];
+    };
+    $ring = static function (float $radius) use ($spec, $map, $pdf): void {
+        $prev = null;
+        for ($i = 0; $i <= 48; $i++) {
+            $a = ($i / 48) * M_PI * 2;
+            $pt = $map((float) $spec['cx'] + cos($a) * $radius, (float) $spec['cy'] + sin($a) * $radius);
+            if ($prev) {
+                $pdf->Line($prev[0], $prev[1], $pt[0], $pt[1]);
+            }
+            $prev = $pt;
+        }
+    };
+    $ring((float) $spec['outerR']);
+    $ring((float) $spec['innerR']);
+    $body = $spec['body'] ?? null;
+    if (is_array($body)) {
+        $a = $map((float) $body['x'], (float) $body['y']);
+        $b = $map((float) $body['x'] + (float) $body['w'], (float) $body['y'] + (float) $body['h']);
+        $pdf->Rect(min($a[0], $b[0]), min($a[1], $b[1]), abs($b[0] - $a[0]), abs($b[1] - $a[1]));
+    }
+    $pdf->SetDrawColor(61, 107, 140);
+    $pdf->SetLineWidth(0.6);
+    foreach (($spec['arcs'] ?? []) as $arc) {
+        $prev = null;
+        for ($i = 0; $i <= 24; $i++) {
+            $a = (float) $arc['a0'] + ((float) $arc['a1'] - (float) $arc['a0']) * ($i / 24);
+            $pt = $map((float) $spec['cx'] + cos($a) * (float) $spec['outerR'], (float) $spec['cy'] + sin($a) * (float) $spec['outerR']);
+            if ($prev) {
+                $pdf->Line($prev[0], $prev[1], $pt[0], $pt[1]);
+            }
+            $prev = $pt;
+        }
+    }
+    $label = $map((float) $spec['cx'], (float) $spec['cy']);
+    $pdf->SetFont('Helvetica', '', 7);
+    $pdf->SetTextColor(40, 36, 30);
+    $pdf->SetXY($label[0] - 16, $label[1] - 2);
+    $pdf->Cell(32, 4, pdf_text((string) ($panel['name'] ?? 'Yoke')), 0, 0, 'C');
 }
 
 function set_hex_draw(PatternPdf $pdf, string $hex): void

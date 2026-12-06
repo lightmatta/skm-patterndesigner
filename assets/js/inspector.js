@@ -1,16 +1,16 @@
 import { CONSTRUCTIONS, EASE_PRESETS, NECKLINES, YARN_TEXTURES, YARN_WEIGHTS, fromDisplay, toDisplay } from "./engine.js";
 
 const MEASURES = [
-  ["chest", "Chest", 60, 180],
-  ["waist", "Waist", 54, 170],
-  ["bodyLength", "Body length", 40, 90],
-  ["sleeveLength", "Sleeve length", 30, 80],
-  ["armhole", "Armhole / raglan depth", 12, 40],
-  ["yokeDepth", "Yoke depth", 12, 40],
-  ["upperArm", "Upper arm", 18, 60],
-  ["wrist", "Wrist / cuff", 12, 32],
-  ["neck", "Neck", 28, 56],
-  ["shoulder", "Cross-shoulder", 28, 60],
+  ["chest", "Chest", 30, 190],
+  ["waist", "Waist", 28, 180],
+  ["bodyLength", "Body length", 18, 95],
+  ["sleeveLength", "Sleeve length", 12, 85],
+  ["armhole", "Armhole / raglan depth", 6, 42],
+  ["yokeDepth", "Yoke depth", 6, 42],
+  ["upperArm", "Upper arm", 10, 64],
+  ["wrist", "Wrist / cuff", 8, 34],
+  ["neck", "Neck", 18, 58],
+  ["shoulder", "Cross-shoulder", 14, 64],
 ];
 
 export function inspectorHtml(doc, solved, selection) {
@@ -37,22 +37,23 @@ function projectFields(doc, solved) {
     ${select("Closure", "closure", [["pullover", "Pullover"], ["cardigan", "Cardigan"]], doc.closure)}
     ${select("Neckline", "neckline", NECKLINES.map((item) => [item.id, item.name]), doc.settings.neckline)}
     <h3>This size · ${escapeHtml(doc.activeSize)}</h3>
-    ${cmField("Chest", "measure:chest", sizeMeasurements(doc).chest, doc.units, 60, 180)}
-    ${cmField("Body length", "measure:bodyLength", sizeMeasurements(doc).bodyLength, doc.units, 40, 90)}
-    ${cmField("Sleeve length", "measure:sleeveLength", sizeMeasurements(doc).sleeveLength, doc.units, 30, 80)}
+    ${measureField(doc, "chest")}
+    ${measureField(doc, "bodyLength")}
+    ${measureField(doc, "sleeveLength")}
     ${select("Ease", "easePreset", EASE_PRESETS.map((item) => [item.id, `${item.name} (${item.cm > 0 ? "+" : ""}${item.cm} cm)`]), doc.easePreset)}
-    ${numField("Custom ease", "customEase", doc.customEaseCm, doc.units, -12, 30, 0.5)}
+    ${numField("Custom ease", "customEase", doc.customEaseCm, doc.units, -12, 36, 0.5)}
     <h3>Gauge per 10 cm</h3>
     ${plainNumber("Stitches", "gauge:stitches", doc.gauge.stitches, 8, 40, 0.5)}
     ${plainNumber("Rows", "gauge:rows", doc.gauge.rows, 8, 60, 0.5)}
     ${plainNumber("Blocking growth %", "gauge:growthPct", doc.gauge.growthPct, -15, 20, 0.5)}
     <h3>Shared finishing</h3>
-    ${cmField("Ribbing", "setting:ribbingCm", doc.settings.ribbingCm, doc.units, 0, 16)}
-    ${cmField("Neck rib", "setting:neckRibbingCm", doc.settings.neckRibbingCm, doc.units, 1, 10)}
-    ${plainNumber("Raglan line sts", "setting:raglanLineSts", doc.settings.raglanLineSts, 1, 6, 1)}
-    ${plainNumber("Yoke tiers", "setting:yokeTiers", doc.settings.yokeTiers, 3, 8, 1)}
-    ${cmField("Saddle width", "setting:saddleWidthCm", doc.settings.saddleWidthCm, doc.units, 3, 14)}
-    ${cmField("Shoulder drop", "setting:shoulderDropCm", doc.settings.shoulderDropCm, doc.units, 1, 10)}
+    ${cmField("Ribbing", "setting:ribbingCm", doc.settings.ribbingCm, doc.units, 0, 18)}
+    ${cmField("Neck rib", "setting:neckRibbingCm", doc.settings.neckRibbingCm, doc.units, 0.5, 12)}
+    ${plainNumber("Raglan line sts", "setting:raglanLineSts", doc.settings.raglanLineSts, 1, 8, 1)}
+    ${plainNumber("Yoke tiers", "setting:yokeTiers", doc.settings.yokeTiers, 3, 12, 1)}
+    ${cmField("Saddle width", "setting:saddleWidthCm", doc.settings.saddleWidthCm, doc.units, 2, 16)}
+    ${cmField("Shoulder drop", "setting:shoulderDropCm", doc.settings.shoulderDropCm, doc.units, 0, 14)}
+    <label class="colour-field"><span>Highlight</span><input type="color" data-bind="setting:highlight" value="${safeHex(doc.settings.highlight || "#3d6b8c")}"></label>
     <label class="check"><input type="checkbox" data-bind="setting:waistShaping" ${doc.settings.waistShaping ? "checked" : ""}> Waist shaping</label>
     <h3>Yarn</h3>
     ${doc.yarns.map((yarn, index) => yarnFields(yarn, index)).join("")}
@@ -74,7 +75,7 @@ function panelFields(doc, solved, panel, seams) {
     ${MEASURES.filter(([key]) => show.has(key)).map(([key, label, min, max]) => cmField(label, `measure:${key}`, size.measurements[key], doc.units, min, max)).join("")}
     <h3>Shaping cadence</h3>
     <label class="check"><input type="checkbox" data-bind="cadenceMode" ${size.cadence?.mode === "manual" ? "checked" : ""}> Set the decrease schedule by hand</label>
-    ${size.cadence?.mode === "manual" ? `${plainNumber("Every n rows", "cadence:every", size.cadence.every, 1, 8, 1)}${plainNumber("Times", "cadence:times", size.cadence.times, 1, 80, 1)}` : ""}
+    ${size.cadence?.mode === "manual" ? `${plainNumber("Every n rows", "cadence:every", size.cadence.every, 1, 12, 1)}${plainNumber("Times", "cadence:times", size.cadence.times, 1, 160, 1)}` : ""}
     <ul class="shaping">${(panel.shaping || []).map((item) => `<li>${escapeHtml(doc.direction === "top_down" ? item.textTopDown : item.textBottomUp)}</li>`).join("")}</ul>
     <h3>Mating edges</h3>
     <ul class="seam-list">${seams.map((seam) => `<li class="${seam.ok ? "ok" : "bad"}"><b>${escapeHtml(seam.label)}</b><span>${seam.stitchesA} / ${seam.stitchesB} sts · ${seam.lengthA} / ${seam.lengthB} cm</span><small>${escapeHtml(seam.note)}</small></li>`).join("") || "<li>No linked edge on this panel.</li>"}</ul>
@@ -92,6 +93,11 @@ function yarnFields(yarn, index) {
       <label class="colour-field"><span>Colour</span><input type="color" data-bind="yarn:${index}:hex" value="${safeHex(yarn.hex)}"></label>
       ${select("Texture", `yarn:${index}:texture`, YARN_TEXTURES.map((item) => [item.id, item.name]), yarn.texture, true)}
     </div>`;
+}
+
+function measureField(doc, key) {
+  const spec = MEASURES.find((row) => row[0] === key);
+  return cmField(spec[1], `measure:${key}`, sizeMeasurements(doc)[key], doc.units, spec[2], spec[3]);
 }
 
 function cmField(label, bind, cm, units, min, max) {

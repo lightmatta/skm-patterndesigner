@@ -99,20 +99,27 @@ export function mountCad(stage, hooks) {
       world.appendChild(label);
     });
 
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#3d6b8c";
     Object.values(solved.panels).forEach((panel) => {
       if (!panel.place || !panel.polygon) return;
-      const points = panel.polygon.map((p) => {
-        const x = (panel.place.x + p.x) * PPM;
-        const y = (board.height - (panel.place.y + p.y)) * PPM;
-        return `${x},${y}`;
-      }).join(" ");
-      const poly = document.createElementNS(ns, "polygon");
-      poly.setAttribute("points", points);
-      poly.setAttribute("class", "piece" + (model.selection === panel.key ? " selected" : ""));
-      poly.setAttribute("data-key", panel.key);
-      poly.setAttribute("fill", panel.colour);
-      poly.setAttribute("fill-opacity", showFabric ? "0.18" : "0.78");
-      world.appendChild(poly);
+      const selected = model.selection === panel.key ? " selected" : "";
+      if (panel.schematic?.type === "in-round") {
+        drawRoundPiece(world, ns, panel, board, selected, showFabric, accent);
+      } else {
+        const points = panel.polygon.map((p) => {
+          const x = (panel.place.x + p.x) * PPM;
+          const y = (board.height - (panel.place.y + p.y)) * PPM;
+          return `${x},${y}`;
+        }).join(" ");
+        const poly = document.createElementNS(ns, "polygon");
+        poly.setAttribute("points", points);
+        poly.setAttribute("class", "piece" + selected);
+        poly.setAttribute("data-key", panel.key);
+        poly.setAttribute("fill", panel.colour);
+        poly.setAttribute("fill-opacity", showFabric ? "0.18" : "0.92");
+        world.appendChild(poly);
+      }
+      drawJoinLine(world, ns, panel, board, accent);
       const title = document.createElementNS(ns, "text");
       const cx = (panel.place.x + panel.widthCm / 2) * PPM;
       const cy = (board.height - (panel.place.y + panel.heightCm / 2)) * PPM;
@@ -124,7 +131,7 @@ export function mountCad(stage, hooks) {
     });
 
     if (model.easeOverlay) {
-      const host = solved.panels.front || solved.panels.frontL || solved.panels.back;
+      const host = solved.panels.front || solved.panels.frontL || solved.panels.back || solved.panels.yoke;
       if (host?.place) drawEase(world, ns, host, solved, board);
     }
     svg.appendChild(world);
@@ -132,6 +139,115 @@ export function mountCad(stage, hooks) {
     drawRulers(model.units);
     placeActions(model);
     hud.textContent = `${model.canvasMode} · ${Math.round(view.zoom * 100)}% · grid ${model.units === "in" ? "2 in" : "5 cm"}`;
+  }
+
+  function boardPoint(panel, x, y, board) {
+    return {
+      x: (panel.place.x + x) * PPM,
+      y: (board.height - (panel.place.y + y)) * PPM,
+    };
+  }
+
+  function drawRoundPiece(world, ns, panel, board, selected, showFabric, accent) {
+    const spec = panel.schematic;
+    const ring = (radius, dir) => {
+      const pts = [];
+      const steps = 72;
+      for (let i = 0; i <= steps; i++) {
+        const angle = dir * (i / steps) * Math.PI * 2;
+        const p = boardPoint(panel, spec.cx + Math.cos(angle) * radius, spec.cy + Math.sin(angle) * radius, board);
+        pts.push(`${p.x} ${p.y}`);
+      }
+      return pts.join(" L ");
+    };
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", `M ${ring(spec.outerR, 1)} Z M ${ring(spec.innerR, -1)} Z`);
+    path.setAttribute("fill-rule", "evenodd");
+    path.setAttribute("class", "piece" + selected);
+    path.setAttribute("data-key", panel.key);
+    path.setAttribute("fill", panel.colour || "#ececec");
+    path.setAttribute("fill-opacity", showFabric ? "0.18" : "0.96");
+    world.appendChild(path);
+    const hole = document.createElementNS(ns, "circle");
+    const c = boardPoint(panel, spec.cx, spec.cy, board);
+    hole.setAttribute("cx", String(c.x));
+    hole.setAttribute("cy", String(c.y));
+    hole.setAttribute("r", String(spec.innerR * PPM));
+    hole.setAttribute("class", "neck-hole");
+    world.appendChild(hole);
+    const body = spec.body;
+    if (body) {
+      const origin = boardPoint(panel, body.x, body.y + body.h, board);
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", String(origin.x));
+      rect.setAttribute("y", String(origin.y));
+      rect.setAttribute("width", String(body.w * PPM));
+      rect.setAttribute("height", String(body.h * PPM));
+      rect.setAttribute("class", "piece" + selected);
+      rect.setAttribute("data-key", panel.key);
+      rect.setAttribute("fill", "#d7d7d7");
+      rect.setAttribute("fill-opacity", showFabric ? "0.18" : "0.96");
+      world.appendChild(rect);
+    }
+    (spec.arcs || []).forEach((arc) => {
+      const steps = 28;
+      let d = "";
+      for (let i = 0; i <= steps; i++) {
+        const angle = arc.a0 + ((arc.a1 - arc.a0) * i) / steps;
+        const p = boardPoint(panel, spec.cx + Math.cos(angle) * spec.outerR, spec.cy + Math.sin(angle) * spec.outerR, board);
+        d += `${i === 0 ? "M" : "L"} ${p.x} ${p.y} `;
+      }
+      const line = document.createElementNS(ns, "path");
+      line.setAttribute("d", d);
+      line.setAttribute("class", "join-line");
+      line.setAttribute("stroke", accent);
+      world.appendChild(line);
+      [arc.a0, arc.a1].forEach((angle, index) => {
+        const p = boardPoint(panel, spec.cx + Math.cos(angle) * spec.outerR, spec.cy + Math.sin(angle) * spec.outerR, board);
+        const dot = document.createElementNS(ns, "circle");
+        dot.setAttribute("cx", String(p.x));
+        dot.setAttribute("cy", String(p.y));
+        dot.setAttribute("r", "4.5");
+        dot.setAttribute("class", index === 0 ? "join-start" : "join-end");
+        dot.setAttribute("fill", index === 0 ? accent : "#ffffff");
+        dot.setAttribute("stroke", accent);
+        world.appendChild(dot);
+      });
+      const mid = (arc.a0 + arc.a1) / 2;
+      const labelAt = boardPoint(panel, spec.cx + Math.cos(mid) * (spec.outerR + 1.4), spec.cy + Math.sin(mid) * (spec.outerR + 1.4), board);
+      const label = document.createElementNS(ns, "text");
+      label.setAttribute("x", String(labelAt.x));
+      label.setAttribute("y", String(labelAt.y));
+      label.setAttribute("class", "seam-label");
+      label.textContent = `${arc.label} · ${arc.sts} sts`;
+      world.appendChild(label);
+    });
+  }
+
+  function drawJoinLine(world, ns, panel, board, accent) {
+    const start = panel.edges?.find((edge) => edge.id === "joinStart");
+    const end = panel.edges?.find((edge) => edge.id === "joinEnd");
+    if (!start || !end) return;
+    const a = boardPoint(panel, start.x, start.y, board);
+    const b = boardPoint(panel, end.x, end.y, board);
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", String(a.x));
+    line.setAttribute("y1", String(a.y));
+    line.setAttribute("x2", String(b.x));
+    line.setAttribute("y2", String(b.y));
+    line.setAttribute("class", "join-line");
+    line.setAttribute("stroke", accent);
+    world.appendChild(line);
+    [[a, "join-start", accent], [b, "join-end", "#ffffff"]].forEach(([point, cls, fill]) => {
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", String(point.x));
+      dot.setAttribute("cy", String(point.y));
+      dot.setAttribute("r", "4.5");
+      dot.setAttribute("class", cls);
+      dot.setAttribute("fill", fill);
+      dot.setAttribute("stroke", accent);
+      world.appendChild(dot);
+    });
   }
 
   function drawEase(world, ns, host, solved, board) {

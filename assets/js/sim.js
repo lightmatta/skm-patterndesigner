@@ -1,5 +1,4 @@
-import { chartKey } from "./engine.js";
-import { effectiveMask, symbolAt } from "./compiler.js";
+import { colourAt, effectiveMask, symbolAt } from "./compiler.js";
 import { drawStitch } from "./stitches.js";
 
 export function paintTexture(doc, panel, sizeCode, mode, cellOverride) {
@@ -21,8 +20,11 @@ export function paintTexture(doc, panel, sizeCode, mode, cellOverride) {
         const x = col * cell;
         const colourIndex = colourAt(doc, sizeCode, panel.key, row, col);
         const yarn = yarns[colourIndex] || yarns[0] || { hex: "#d8d2c6", texture: "solid" };
-        if (mode === "loops") {
-          drawLoop(ctx, x, y, cell, symbolAt(doc, panel, sizeCode, row, col, mask), yarn, row, col);
+        const symbol = symbolAt(doc, panel, sizeCode, row, col, mask);
+        if (mode === "garment") {
+          drawGarmentStitch(ctx, x, y, cell, cell, symbol, yarn, row, col);
+        } else if (mode === "loops") {
+          drawLoop(ctx, x, y, cell, symbol, yarn, row, col);
         } else {
           ctx.fillStyle = "#f6f1e7";
           ctx.fillRect(x, y, cell, cell);
@@ -31,6 +33,39 @@ export function paintTexture(doc, panel, sizeCode, mode, cellOverride) {
           drawStitch(ctx, symbolAt(doc, panel, sizeCode, row, col, mask), x, y, cell, "#1c1a16");
         }
       }
+    });
+  }
+  return canvas;
+}
+
+export function paintGarmentTexture(doc, panel, sizeCode) {
+  const mask = effectiveMask(doc, panel, sizeCode);
+  const rows = mask.length || 1;
+  const sequences = mask.map((spans) => {
+    const cells = [];
+    (spans || []).forEach(([a, b]) => {
+      for (let c = a; c <= b; c++) cells.push(c);
+    });
+    return cells;
+  });
+  const maxCount = Math.max(1, ...sequences.map((cells) => cells.length));
+  const cell = Math.max(4, Math.min(8, Math.floor(1024 / Math.max(maxCount, rows))));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(2, maxCount * cell);
+  canvas.height = Math.max(2, rows * cell);
+  const ctx = canvas.getContext("2d");
+  const yarns = doc.yarns || [];
+  const ground = liftColour(yarns[0]?.hex || "#c8c8c8");
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let row = 0; row < rows; row++) {
+    const cells = sequences[row];
+    if (!cells.length) continue;
+    const y = (rows - 1 - row) * cell;
+    const w = canvas.width / cells.length;
+    cells.forEach((col, index) => {
+      const yarn = yarns[colourAt(doc, sizeCode, panel.key, row, col)] || yarns[0] || { hex: ground, texture: "solid" };
+      drawGarmentStitch(ctx, index * w, y, w, cell, symbolAt(doc, panel, sizeCode, row, col, mask), yarn, row, col);
     });
   }
   return canvas;
@@ -93,6 +128,23 @@ export function drawEditor(ctx, view) {
       ctx.fill();
     }
   }
+  if (panel.divisions && Number.isFinite(panel.bodyRows)) {
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#3d6b8c";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    const y0 = 0;
+    const y1 = (rows - panel.bodyRows) * cell;
+    panel.divisions.filter((division) => division.kind === "sleeve").forEach((division) => {
+      [division.start, division.end + 1].forEach((col) => {
+        const x = gutter + col * cell;
+        ctx.beginPath();
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x, y1);
+        ctx.stroke();
+      });
+    });
+    ctx.lineWidth = 1;
+  }
   ctx.restore();
   return { gutter, rows, cols, mask };
 }
@@ -110,9 +162,42 @@ function rowNet(doc, panel, sizeCode, row, mask) {
   return net;
 }
 
-function colourAt(doc, sizeCode, panelKey, row, col) {
-  const colours = doc.charts?.[chartKey(sizeCode, panelKey)]?.colours || {};
-  return colours[`${row},${col}`] ?? 0;
+function drawGarmentStitch(ctx, x, y, w, h, symbol, yarn, row, col) {
+  const base = liftColour(yarn?.hex || "#bdbdbd");
+  ctx.fillStyle = base;
+  ctx.fillRect(x, y, w + 0.5, h + 0.5);
+  ctx.strokeStyle = shade(base, -42);
+  ctx.lineWidth = Math.max(1, Math.min(w, h) * 0.18);
+  const cx = x + w * 0.5;
+  if (symbol === "p" || symbol === "ptbl") {
+    ctx.beginPath();
+    ctx.arc(cx, y + h * 0.62, Math.max(0.8, Math.min(w, h) * 0.22), Math.PI, 0);
+    ctx.stroke();
+  } else if (symbol !== "ns") {
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.22, y + h * 0.22);
+    ctx.lineTo(cx, y + h * 0.78);
+    ctx.lineTo(x + w * 0.78, y + h * 0.22);
+    ctx.stroke();
+  }
+  if (yarn?.texture === "heather" || yarn?.texture === "melange") {
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    ctx.fillRect(x + (col % 3) * w * 0.2, y + (row % 3) * h * 0.2, Math.max(1, w * 0.16), Math.max(1, h * 0.16));
+  }
+}
+
+function liftColour(hex) {
+  const raw = (hex || "#888888").replace("#", "");
+  const n = parseInt(raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw, 16);
+  if (!Number.isFinite(n)) return "#bdbdbd";
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const lin = ch.map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  if (lum >= 0.18) return hex;
+  return shade(hex, 72);
 }
 
 function drawLoop(ctx, x, y, s, symbol, yarn, row, col) {

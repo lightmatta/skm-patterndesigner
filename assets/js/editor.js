@@ -105,7 +105,9 @@ export function mountEditor(stage, rail, api) {
         <h3>Palettes</h3>
         ${suggestions.map((palette) => `<button type="button" class="palette-row" data-palette="${palette.hexes.join(",")}">${palette.hexes.map((hex) => `<i style="background:${hex}"></i>`).join("")}<span>${palette.name}</span></button>`).join("")}
         <h3>Floats</h3>
-        <ul class="float-list">${floats.length ? floats.slice(0, 12).map((f) => `<li>${escapeHtml(f.panelName)} row ${f.row}: ${escapeHtml(f.colourName)} floats ${f.gap} sts</li>`).join("") : "<li>No long floats in this view.</li>"}</ul>`;
+        <ul class="float-list">${floats.length ? floats.slice(0, 12).map((f) => `<li>${escapeHtml(f.panelName)} row ${f.row}: ${escapeHtml(f.colourName)} floats ${f.gap} sts</li>`).join("") : "<li>No long floats in this view.</li>"}</ul>
+        ${repeatHtml("colours")}`;
+      paintRepeatCanvas();
       return;
     }
     rail.innerHTML = `
@@ -123,7 +125,94 @@ export function mountEditor(stage, rail, api) {
         <button type="button" data-act="delete-col">− Col</button>
       </div>
       ${STITCH_GROUPS.map((group) => `<section><h3>${group.name}</h3><div class="stitch-grid">${group.codes.map((code) => `<button type="button" class="stitch-btn ${brush === code ? "on" : ""}" data-stitch="${code}"><b>${escapeHtml(STITCHES[code].abbr)}</b><span>${escapeHtml(STITCHES[code].name)}</span></button>`).join("")}</div></section>`).join("")}
-      <p class="hint">${symmetry === "none" ? "Symmetry is off." : `Mirroring ${symmetry}.`} ${tile ? "Tile brush is armed." : "Select stitches and press Tile to copy a repeat."}</p>`;
+      <p class="hint">${symmetry === "none" ? "Symmetry is off." : `Mirroring ${symmetry}.`} ${tile ? "Tile brush is armed." : "Select stitches and press Tile to copy a one-off stamp."}</p>
+      ${repeatHtml("stitches")}`;
+    paintRepeatCanvas();
+  }
+
+  function repeatKind() {
+    return state().mode === "colour" ? "colours" : "stitches";
+  }
+
+  function repeatOf(kind, create) {
+    const bucket = chart();
+    bucket.repeats = bucket.repeats || {};
+    if (!bucket.repeats[kind] && create) {
+      bucket.repeats[kind] = { cols: 4, rows: 4, scaleX: 1, scaleY: 1, offsetCol: 0, offsetRow: 0, cells: {} };
+    }
+    return bucket.repeats[kind] || null;
+  }
+
+  function repeatHtml(kind) {
+    const rep = repeatOf(kind, false);
+    if (!rep) {
+      return `<h3>Design repeat</h3><p class="hint">A repeat tile is painted once and fills this panel. Hand-painted cells stay as overrides.</p><button type="button" data-act="repeat-on">Create repeat</button>`;
+    }
+    return `<h3>Design repeat</h3>
+      <div class="repeat-fields">
+        <label>Wide<input data-repeat="cols" type="number" min="1" max="80" step="1" value="${rep.cols}"></label>
+        <label>High<input data-repeat="rows" type="number" min="1" max="80" step="1" value="${rep.rows}"></label>
+        <label>Offset sts<input data-repeat="offsetCol" type="number" min="-240" max="240" step="1" value="${rep.offsetCol || 0}"></label>
+        <label>Offset rows<input data-repeat="offsetRow" type="number" min="-240" max="240" step="1" value="${rep.offsetRow || 0}"></label>
+        <label>Scale wide<input data-repeat="scaleX" type="number" min="1" max="24" step="1" value="${rep.scaleX || 1}"></label>
+        <label>Scale high<input data-repeat="scaleY" type="number" min="1" max="24" step="1" value="${rep.scaleY || 1}"></label>
+      </div>
+      <canvas class="repeat-canvas" width="280" height="160"></canvas>
+      <p class="hint">Paint the tile. It repeats across the chart at the offset and scale above.</p>
+      <button type="button" data-act="clear-overrides">Clear hand edits</button>
+      <button type="button" data-act="repeat-off">Remove repeat</button>`;
+  }
+
+  function paintRepeatCanvas() {
+    const canvas = rail.querySelector(".repeat-canvas");
+    const rep = repeatOf(repeatKind(), false);
+    if (!canvas || !rep) return;
+    const box = canvas.getBoundingClientRect();
+    canvas.width = Math.max(40, Math.floor(box.width || 280));
+    canvas.height = Math.max(40, Math.floor(box.height || 160));
+    const ctx = canvas.getContext("2d");
+    const { doc, mode, brush, colourIndex } = state();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cell = Math.min(canvas.width / rep.cols, canvas.height / rep.rows);
+    ctx.fillStyle = "#f7f7f7";
+    ctx.fillRect(0, 0, rep.cols * cell, rep.rows * cell);
+    for (let row = 0; row < rep.rows; row++) {
+      for (let col = 0; col < rep.cols; col++) {
+        const value = rep.cells[`${row},${col}`];
+        const x = col * cell;
+        const y = (rep.rows - 1 - row) * cell;
+        ctx.strokeStyle = "#d0d0d0";
+        ctx.strokeRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
+        if (value === undefined || value === "") continue;
+        if (mode === "colour") {
+          ctx.fillStyle = doc.yarns[Number(value)]?.hex || "#cccccc";
+          ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+        } else {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+          ctx.fillStyle = "#1a1a1a";
+          ctx.font = `${Math.max(9, cell * 0.42)}px ui-monospace, monospace`;
+          ctx.textAlign = "center";
+          ctx.fillText(String(value), x + cell / 2, y + cell * 0.68);
+        }
+      }
+    }
+    if (mode !== "colour" && brush) {
+      /* brush name is shown by the palette selection */
+    }
+    void colourIndex;
+  }
+
+  function repeatCell(event) {
+    const canvas = event.target;
+    const rep = repeatOf(repeatKind(), false);
+    if (!rep) return null;
+    const rect = canvas.getBoundingClientRect();
+    const cell = Math.min(rect.width / rep.cols, rect.height / rep.rows);
+    const col = Math.floor((event.clientX - rect.left) / cell);
+    const row = rep.rows - 1 - Math.floor((event.clientY - rect.top) / cell);
+    if (row < 0 || col < 0 || row >= rep.rows || col >= rep.cols) return null;
+    return { row, col, rep };
   }
 
   function tool() {
@@ -280,6 +369,44 @@ export function mountEditor(stage, rail, api) {
     draw();
   }, { passive: false, signal: abort.signal });
 
+  let repeatPainting = false;
+  rail.addEventListener("pointerdown", (event) => {
+    if (!event.target.classList.contains("repeat-canvas")) return;
+    event.stopPropagation();
+    repeatPainting = true;
+    api.beginChange();
+    const hit = repeatCell(event);
+    if (!hit) return;
+    const { mode, brush, colourIndex } = state();
+    hit.rep.cells[`${hit.row},${hit.col}`] = mode === "colour" ? colourIndex : brush;
+    api.commit();
+    paintRepeatCanvas();
+    draw();
+  }, listen);
+  rail.addEventListener("pointermove", (event) => {
+    if (!repeatPainting || !event.target.classList.contains("repeat-canvas")) return;
+    const hit = repeatCell(event);
+    if (!hit) return;
+    const { mode, brush, colourIndex } = state();
+    hit.rep.cells[`${hit.row},${hit.col}`] = mode === "colour" ? colourIndex : brush;
+    api.commit();
+    paintRepeatCanvas();
+    draw();
+  }, listen);
+  window.addEventListener("pointerup", () => { repeatPainting = false; }, listen);
+  rail.addEventListener("change", (event) => {
+    const field = event.target.dataset?.repeat;
+    if (!field) return;
+    api.beginChange();
+    const rep = repeatOf(repeatKind(), true);
+    const limits = { cols: [1, 80], rows: [1, 80], scaleX: [1, 24], scaleY: [1, 24], offsetCol: [-240, 240], offsetRow: [-240, 240] };
+    const [lo, hi] = limits[field];
+    rep[field] = Math.max(lo, Math.min(hi, Math.round(Number(event.target.value) || 0)));
+    api.commit();
+    renderRail();
+    draw();
+  }, listen);
+
   rail.addEventListener("click", (event) => {
     const stitch = event.target.closest("[data-stitch]");
     const colour = event.target.closest("[data-colour]");
@@ -353,6 +480,16 @@ export function mountEditor(stage, rail, api) {
       });
       bucket.stitches = shiftMap(bucket.stitches, (r, c) => c > col, 0, -1);
       bucket.colours = shiftMap(bucket.colours, (r, c) => c > col, 0, -1);
+    }
+    if (act === "repeat-on") repeatOf(repeatKind(), true);
+    if (act === "repeat-off") {
+      const bucket = chart();
+      if (bucket.repeats) delete bucket.repeats[repeatKind()];
+    }
+    if (act === "clear-overrides") {
+      const bucket = chart();
+      if (repeatKind() === "colours") bucket.colours = {};
+      else bucket.stitches = {};
     }
     if (act === "tile" && selection.size) {
       const cells = [...selection].map((key) => key.split(",").map(Number));

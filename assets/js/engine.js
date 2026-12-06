@@ -50,8 +50,25 @@ export const YARN_TEXTURES = [
   { id: "variegated", name: "Variegated" },
 ];
 
-/** Body measurements in centimetres, unisex drafting blocks. */
+/** Body measurements in centimetres. Infant and child blocks sit below XS. */
 export const SIZE_CATALOG = {
+  "0-3m": { chest: 36, waist: 36, upperArm: 13, wrist: 9, neck: 20, shoulder: 15, bodyLength: 22, sleeveLength: 15, armhole: 7, yokeDepth: 7 },
+  "3-6m": { chest: 38, waist: 38, upperArm: 14, wrist: 9.5, neck: 21, shoulder: 16, bodyLength: 24, sleeveLength: 17, armhole: 7.5, yokeDepth: 7.5 },
+  "6-12m": { chest: 41, waist: 40, upperArm: 15, wrist: 10, neck: 22, shoulder: 17.5, bodyLength: 26, sleeveLength: 19, armhole: 8, yokeDepth: 8 },
+  "1y": { chest: 43, waist: 42, upperArm: 15.5, wrist: 10.5, neck: 23, shoulder: 18.5, bodyLength: 28, sleeveLength: 22, armhole: 9, yokeDepth: 9 },
+  "2y": { chest: 46, waist: 45, upperArm: 16, wrist: 11, neck: 24, shoulder: 20, bodyLength: 31, sleeveLength: 25, armhole: 10, yokeDepth: 10 },
+  "3y": { chest: 48, waist: 47, upperArm: 16.5, wrist: 11.5, neck: 24.5, shoulder: 21, bodyLength: 34, sleeveLength: 28, armhole: 11, yokeDepth: 11 },
+  "4y": { chest: 50, waist: 48, upperArm: 17, wrist: 12, neck: 25, shoulder: 22, bodyLength: 36, sleeveLength: 31, armhole: 11.5, yokeDepth: 11.5 },
+  "5y": { chest: 52, waist: 49, upperArm: 17.5, wrist: 12, neck: 26, shoulder: 24, bodyLength: 38, sleeveLength: 33, armhole: 12, yokeDepth: 12 },
+  "6y": { chest: 54, waist: 50, upperArm: 18, wrist: 12.5, neck: 27, shoulder: 25, bodyLength: 40, sleeveLength: 36, armhole: 12.5, yokeDepth: 12.5 },
+  "7y": { chest: 56, waist: 52, upperArm: 19, wrist: 13, neck: 28, shoulder: 27, bodyLength: 42, sleeveLength: 38, armhole: 13, yokeDepth: 13 },
+  "8y": { chest: 58, waist: 53, upperArm: 20, wrist: 13, neck: 28.5, shoulder: 28, bodyLength: 44, sleeveLength: 41, armhole: 14, yokeDepth: 14 },
+  "9y": { chest: 60, waist: 55, upperArm: 21, wrist: 13.5, neck: 29, shoulder: 29, bodyLength: 46, sleeveLength: 43, armhole: 14.5, yokeDepth: 14.5 },
+  "10y": { chest: 62, waist: 56, upperArm: 22, wrist: 14, neck: 30, shoulder: 30, bodyLength: 48, sleeveLength: 46, armhole: 15, yokeDepth: 15 },
+  "11y": { chest: 64, waist: 58, upperArm: 23, wrist: 14, neck: 31, shoulder: 31, bodyLength: 50, sleeveLength: 48, armhole: 15.5, yokeDepth: 15.5 },
+  "12y": { chest: 67, waist: 60, upperArm: 24, wrist: 14.5, neck: 31.5, shoulder: 32, bodyLength: 52, sleeveLength: 50, armhole: 16, yokeDepth: 16 },
+  "13y": { chest: 70, waist: 62, upperArm: 25, wrist: 15, neck: 32, shoulder: 33, bodyLength: 54, sleeveLength: 52, armhole: 17, yokeDepth: 17 },
+  "14y": { chest: 73, waist: 64, upperArm: 25.5, wrist: 15, neck: 32.5, shoulder: 34, bodyLength: 55, sleeveLength: 53, armhole: 17.5, yokeDepth: 17.5 },
   XS: { chest: 76, waist: 66, upperArm: 26, wrist: 15, neck: 33, shoulder: 34, bodyLength: 56, sleeveLength: 54, armhole: 18, yokeDepth: 18 },
   S: { chest: 86, waist: 74, upperArm: 28, wrist: 16, neck: 35, shoulder: 36, bodyLength: 58, sleeveLength: 55, armhole: 19, yokeDepth: 19 },
   M: { chest: 96, waist: 84, upperArm: 31, wrist: 17, neck: 37, shoulder: 39, bodyLength: 60, sleeveLength: 56, armhole: 20.5, yokeDepth: 21 },
@@ -66,19 +83,21 @@ export const SIZE_CATALOG = {
 export const SIZE_CODES = Object.keys(SIZE_CATALOG);
 
 export const PANEL_COLOURS = {
-  front: "#d4894c",
-  frontL: "#d4894c",
-  frontR: "#e0a36a",
-  back: "#6f8f72",
-  sleeveL: "#6f8fbf",
-  sleeveR: "#8eadd4",
-  neckband: "#c46b86",
-  collar: "#d48aa0",
-  yoke: "#c9a15b",
-  buttonband: "#8d7a9a",
-  saddleL: "#b07a52",
-  saddleR: "#c4926a",
+  front: "#d4d4d4",
+  frontL: "#d4d4d4",
+  frontR: "#c2c2c2",
+  back: "#b0b0b0",
+  sleeveL: "#e0e0e0",
+  sleeveR: "#c8c8c8",
+  neckband: "#a6a6a6",
+  collar: "#989898",
+  yoke: "#ececec",
+  buttonband: "#9a9a9a",
+  saddleL: "#bcbcbc",
+  saddleR: "#b4b4b4",
 };
+
+export const DEFAULT_HIGHLIGHT = "#3d6b8c";
 
 const PANEL_NAMES = {
   front: "Front",
@@ -138,6 +157,7 @@ export function defaultDocument(partial = {}) {
       shoulderDropCm: 4,
       colourMode: "stranded",
       waistShaping: false,
+      highlight: DEFAULT_HIGHLIGHT,
       ...(partial.settings || {}),
     },
     yarns: partial.yarns || [
@@ -253,16 +273,16 @@ function makeCtx(doc, size) {
   const ease = easeAmount(doc);
   const m = size.measurements;
   const fin = {
-    chest: Math.max(40, m.chest + ease),
-    waist: Math.max(36, m.waist + ease),
-    upperArm: Math.max(14, m.upperArm + ease * 0.28),
-    wrist: Math.max(12, m.wrist + clamp(ease * 0.08, -1.5, 2)),
-    neck: Math.max(28, m.neck),
-    shoulder: Math.max(28, m.shoulder),
-    bodyLength: Math.max(30, m.bodyLength),
-    sleeveLength: Math.max(30, m.sleeveLength),
-    armhole: Math.max(12, m.armhole),
-    yokeDepth: Math.max(12, m.yokeDepth),
+    chest: Math.max(30, m.chest + ease),
+    waist: Math.max(28, m.waist + ease),
+    upperArm: Math.max(10, m.upperArm + ease * 0.22),
+    wrist: Math.max(8, m.wrist + clamp(ease * 0.06, -1, 1.5)),
+    neck: Math.max(18, m.neck),
+    shoulder: Math.max(14, m.shoulder),
+    bodyLength: Math.max(18, m.bodyLength),
+    sleeveLength: Math.max(12, m.sleeveLength),
+    armhole: Math.max(6, m.armhole),
+    yokeDepth: Math.max(6, m.yokeDepth),
   };
   const stsOf = (cm) => even(Math.max(2, Math.round((cm / 10) * g.stitches)));
   const rowsOf = (cm) => Math.max(1, Math.round((cm / 10) * g.rows));
@@ -548,7 +568,8 @@ function solveSize(doc, size) {
   const ctx = makeCtx(doc, size);
   const construction = doc.construction;
   let built;
-  if (construction === "circular_yoke") built = solveYoke(ctx);
+  if (doc.method === "seamless") built = solveInTheRound(ctx);
+  else if (construction === "circular_yoke") built = solveYoke(ctx);
   else if (construction === "set_in") built = solveSetIn(ctx);
   else if (construction === "drop_shoulder") built = solveDrop(ctx, false);
   else if (construction === "modified_drop") built = solveDrop(ctx, true);
@@ -610,6 +631,205 @@ export function solveAll(doc) {
     layoutBoard(solved);
     return solved;
   });
+}
+
+function roundDepthCm(ctx) {
+  const id = ctx.doc.construction;
+  if (id === "drop_shoulder") return Math.max(4, Number(ctx.settings.shoulderDropCm) || 3);
+  if (id === "modified_drop") return Math.max(5, ctx.fin.armhole * 0.45);
+  if (id === "set_in" || id === "saddle") return ctx.fin.armhole;
+  return ctx.fin.yokeDepth;
+}
+
+function solveInTheRound(ctx) {
+  const { fin, stsOf, rowsOf, settings } = ctx;
+  const chestSts = stsOf(fin.chest);
+  const sleeveTop = stsOf(fin.upperArm);
+  const gap = even(clamp(Math.round(stsOf(Math.min(5.5, fin.upperArm * 0.18))), 4, 16));
+  const sleeveOnYoke = even(Math.max(8, sleeveTop - gap));
+  const bodyOnYoke = even(Math.max(16, chestSts - 2 * gap));
+  const yokeSts = bodyOnYoke + 2 * sleeveOnYoke;
+  let neckSts = even(Math.max(8, stsOf(fin.neck)));
+  if (neckSts > yokeSts - 8) neckSts = even(Math.max(8, yokeSts - 8));
+  const depthCm = roundDepthCm(ctx);
+  const yokeRows = Math.max(4, rowsOf(depthCm));
+  const bodyCm = Math.max(6, fin.bodyLength - depthCm);
+  const bodyRows = Math.max(rowsOf(Math.max(2, settings.ribbingCm)) + 2, rowsOf(bodyCm));
+  const sleeveCm = Math.max(6, fin.sleeveLength - depthCm);
+  const sleeveRows = Math.max(6, rowsOf(sleeveCm));
+  const wrist = even(Math.min(sleeveOnYoke - 4, Math.max(6, stsOf(fin.wrist))));
+  const backSts = Math.round(bodyOnYoke / 2);
+  const frontSts = bodyOnYoke - backSts;
+  const sections = [
+    { id: "sleeveL", sts: sleeveOnYoke, kind: "sleeve", label: "Left sleeve" },
+    { id: "front", sts: frontSts, kind: "body", label: "Front" },
+    { id: "sleeveR", sts: sleeveOnYoke, kind: "sleeve", label: "Right sleeve" },
+    { id: "back", sts: backSts, kind: "body", label: "Back" },
+  ];
+  let cursor = 0;
+  const divisions = sections.map((section) => {
+    const start = cursor;
+    cursor += section.sts;
+    return { ...section, start, end: cursor - 1 };
+  });
+  const sleeveL = divisions.find((d) => d.id === "sleeveL");
+  const phase = Math.PI - (sleeveL.start + (sleeveL.sts - 1) / 2) * ((2 * Math.PI) / yokeSts);
+  const angleOf = (col) => phase + col * ((2 * Math.PI) / yokeSts);
+
+  const bodyWidths = waistWidths(ctx, bodyRows, chestSts, stsOf(fin.waist));
+  const widths = bodyWidths.slice();
+  widths.push(yokeSts);
+  for (let i = 1; i < yokeRows; i++) {
+    const t = i / (yokeRows - 1);
+    widths.push(even(Math.round(yokeSts + (neckSts - yokeSts) * t)));
+  }
+  widths[widths.length - 1] = neckSts;
+  const ribRows = Math.min(rowsOf(settings.ribbingCm), bodyRows - 2);
+  const yoke = finalizePanel(panelBase("yoke", true), buildMask(widths, "center", null), ctx, {
+    ribRows,
+    evenRows: Math.max(0, bodyRows - ribRows),
+    castOnSts: chestSts,
+    holdSts: neckSts,
+    shaping: roundShaping(ctx, { neckSts, yokeSts, yokeRows, bodyRows, chestSts, sleeveOnYoke, gap, depthCm }),
+  });
+  const outerR = (yokeSts * ctx.sw) / (2 * Math.PI);
+  const innerR = Math.max(1.1, (neckSts * ctx.sw) / (2 * Math.PI));
+  const bodyW = chestSts * ctx.sw;
+  const bodyH = bodyRows * ctx.rh;
+  const gapCm = 1.4;
+  const width = Math.max(outerR * 2, bodyW);
+  const cx = width / 2;
+  const cy = bodyH + gapCm + outerR;
+  const height = cy + outerR;
+  const arcs = divisions.filter((d) => d.kind === "sleeve").map((division) => ({
+    id: division.id,
+    label: division.label,
+    sts: division.sts,
+    a0: angleOf(division.start - 0.5),
+    a1: angleOf(division.end + 0.5),
+  }));
+  yoke.schematic = {
+    type: "in-round",
+    cx: round1(cx),
+    cy: round1(cy),
+    innerR: round1(innerR),
+    outerR: round1(outerR),
+    body: { x: round1((width - bodyW) / 2), y: 0, w: round1(bodyW), h: round1(bodyH) },
+    arcs,
+  };
+  yoke.bodyRows = bodyRows;
+  yoke.divisions = divisions;
+  yoke.polygon = [
+    { x: 0, y: 0 },
+    { x: round1(width), y: 0 },
+    { x: round1(width), y: round1(height) },
+    { x: 0, y: round1(height) },
+  ];
+  yoke.widthCm = round1(width);
+  yoke.heightCm = round1(height);
+  yoke.edges = arcs.flatMap((arc) => ([
+    roundEdge(`${arc.id}Start`, `${arc.label}, start`, arc.a0, arc.sts, cx, cy, outerR, ctx.sw),
+    roundEdge(`${arc.id}End`, `${arc.label}, end`, arc.a1, arc.sts, cx, cy, outerR, ctx.sw),
+  ]));
+
+  const sleeveWidths = [];
+  for (let i = 0; i < sleeveRows; i++) {
+    const t = sleeveRows === 1 ? 1 : i / (sleeveRows - 1);
+    sleeveWidths.push(even(Math.round(wrist + (sleeveOnYoke - wrist) * t)));
+  }
+  sleeveWidths[sleeveWidths.length - 1] = sleeveOnYoke;
+  const sleeve = finalizePanel(panelBase("sleeveL", true), buildMask(sleeveWidths, "center", null), ctx, {
+    ribRows: Math.min(rowsOf(settings.ribbingCm), Math.max(1, sleeveRows - 2)),
+    evenRows: 0,
+    castOnSts: wrist,
+    holdSts: sleeveOnYoke,
+    shaping: [{
+      textBottomUp: `Work the sleeve in the round from ${wrist} sts at the cuff to ${sleeveOnYoke} sts. The top edge is the armhole and matches the sleeve section marked on the yoke.`,
+      textTopDown: `Pick up ${sleeveOnYoke} sts from the marked sleeve section of the yoke and knit the sleeve in the round down to ${wrist} sts at the cuff.`,
+    }],
+  });
+  const joinLength = round1(sleeveOnYoke * ctx.sw);
+  sleeve.edges = [
+    { id: "joinStart", label: "Join start", rows: sleeveOnYoke, stitches: sleeveOnYoke, lengthCm: joinLength, pathCm: joinLength, knittedCm: joinLength, x: 0, y: sleeve.heightCm, match: "rows" },
+    { id: "joinEnd", label: "Join end", rows: sleeveOnYoke, stitches: sleeveOnYoke, lengthCm: joinLength, pathCm: joinLength, knittedCm: joinLength, x: sleeve.widthCm, y: sleeve.heightCm, match: "rows" },
+  ];
+  const sleeveR = structuredClone(sleeve);
+  sleeveR.key = "sleeveR";
+  sleeveR.name = PANEL_NAMES.sleeveR;
+  sleeveR.colour = PANEL_COLOURS.sleeveR;
+
+  const panels = [yoke, sleeve, sleeveR];
+  const links = [
+    ["yoke", "sleeveLStart", "sleeveL", "joinStart", "Left sleeve join, start"],
+    ["yoke", "sleeveLEnd", "sleeveL", "joinEnd", "Left sleeve join, end"],
+    ["yoke", "sleeveRStart", "sleeveR", "joinStart", "Right sleeve join, start"],
+    ["yoke", "sleeveREnd", "sleeveR", "joinEnd", "Right sleeve join, end"],
+  ];
+  return {
+    panels,
+    links,
+    finished: {
+      ...ctx.fin,
+      yokeSts,
+      neckSts,
+      chestSts,
+      underarmSts: gap,
+      sleeveJoinSts: sleeveOnYoke,
+      yokeDepth: round1(depthCm),
+    },
+  };
+}
+
+function roundEdge(id, label, angle, sts, cx, cy, radius, sw) {
+  const lengthCm = round1(sts * sw);
+  return {
+    id,
+    label,
+    rows: sts,
+    stitches: sts,
+    lengthCm,
+    pathCm: lengthCm,
+    knittedCm: lengthCm,
+    x: round1(cx + Math.cos(angle) * radius),
+    y: round1(cy + Math.sin(angle) * radius),
+    match: "rows",
+  };
+}
+
+function roundShaping(ctx, n) {
+  const id = ctx.doc.construction;
+  const steek = ctx.cardigan ? " For a cardigan, work a centre-front steek so the round can open." : "";
+  const split = {
+    textBottomUp: `At the underarm, place ${n.sleeveOnYoke} sts for each sleeve on hold, cast on ${n.gap} sts at each underarm, and continue the body in the round to ${n.chestSts} sts.${steek}`,
+    textTopDown: `When the yoke measures about ${round1(n.depthCm)} cm, divide the round: put ${n.sleeveOnYoke} sts for each sleeve on hold, cast on ${n.gap} sts at each underarm, and continue the body in the round for ${n.bodyRows} rounds.${steek}`,
+  };
+  let shape;
+  if (id === "circular_yoke") {
+    const tiers = clamp(Math.round(ctx.settings.yokeTiers || 5), 3, 8);
+    const grown = n.yokeSts - n.neckSts;
+    shape = {
+      textBottomUp: `Decrease ${grown} sts in the round across ${tiers} yoke tiers and ${n.yokeRows} rounds, from ${n.yokeSts} sts down to ${n.neckSts} sts.`,
+      textTopDown: `Cast on ${n.neckSts} sts and join. Increase ${grown} sts evenly in the round across ${tiers} yoke tiers and ${n.yokeRows} rounds, to ${n.yokeSts} sts.`,
+    };
+  } else if (id === "raglan" || id === "hybrid") {
+    const line = clamp(Math.round(ctx.settings.raglanLineSts || 2), 1, 6);
+    const extra = id === "hybrid" ? ` Work ${clamp(Math.round(ctx.settings.hybridTransitionRows || 14), 6, 40)} German short-row turns across the contiguous shoulder.` : "";
+    shape = {
+      textBottomUp: `Work ${line}-st raglan lines at the four markers and decrease to ${n.neckSts} sts over ${n.yokeRows} rounds.${extra}`,
+      textTopDown: `Cast on ${n.neckSts} sts and join. Increase along four ${line}-st raglan lines every other round until the yoke has ${n.yokeSts} sts.${extra}`,
+    };
+  } else if (id === "set_in" || id === "saddle") {
+    shape = {
+      textBottomUp: `Shape the set-in armhole in the round over ${n.yokeRows} rounds, then join the sleeves to the body.`,
+      textTopDown: `After the underarm split, shape the set-in shoulder in the round over ${n.yokeRows} rounds down to ${n.neckSts} sts at the neck.`,
+    };
+  } else {
+    shape = {
+      textBottomUp: `Work straight to the shoulder drop, then join the sleeves to the body tube.`,
+      textTopDown: `Cast on ${n.neckSts} sts, work the short shoulder drop in the round, and increase out to ${n.yokeSts} sts before the underarm split.`,
+    };
+  }
+  return [shape, split];
 }
 
 function solveRaglan(ctx, withRaglanLine) {
@@ -1556,6 +1776,47 @@ function easePoints(ctx, finished) {
 }
 
 export function layoutBoard(solved) {
+  if (solved.panels.yoke?.schematic?.type === "in-round" && !solved.panels.front && !solved.panels.back) {
+    layoutRoundBoard(solved);
+  } else {
+    layoutFlatBoard(solved);
+  }
+  solved.seams.forEach((seam) => {
+    const a = solved.panels[seam.aKey];
+    const b = solved.panels[seam.bKey];
+    const ea = a?.edges.find((e) => e.id === seam.aEdge);
+    const eb = b?.edges.find((e) => e.id === seam.bEdge);
+    if (a?.place && ea) {
+      seam.ax = round1(a.place.x + ea.x);
+      seam.ay = round1(a.place.y + ea.y);
+    }
+    if (b?.place && eb) {
+      seam.bx = round1(b.place.x + eb.x);
+      seam.by = round1(b.place.y + eb.y);
+    }
+  });
+  const placed = Object.values(solved.panels).filter((p) => p.place);
+  solved.board = {
+    width: round1(Math.max(40, ...placed.map((p) => p.place.x + p.widthCm)) + 2),
+    height: round1(Math.max(40, ...placed.map((p) => p.place.y + p.heightCm)) + 2),
+  };
+  return solved;
+}
+
+function layoutRoundBoard(solved) {
+  const gap = 8;
+  const yoke = solved.panels.yoke;
+  const left = solved.panels.sleeveL;
+  const right = solved.panels.sleeveR;
+  const rawSleeveY = yoke.schematic.cy - (left?.heightCm || 0);
+  const y0 = round1(2 + (rawSleeveY < 0 ? -rawSleeveY : 0));
+  const xYoke = round1(2 + (left?.widthCm || 0) + gap);
+  yoke.place = { x: xYoke, y: y0 };
+  if (left) left.place = { x: 2, y: round1(y0 + rawSleeveY) };
+  if (right) right.place = { x: round1(xYoke + yoke.widthCm + gap), y: left?.place.y || y0 };
+}
+
+function layoutFlatBoard(solved) {
   const gap = 7;
   const order = ["sleeveL", "saddleL", "frontL", "front", "back", "frontR", "saddleR", "sleeveR", "buttonband", "neckband", "collar"];
   const keys = order.filter((k) => solved.panels[k]);
@@ -1602,27 +1863,6 @@ export function layoutBoard(solved) {
       y: round1(solved.panels.back.place.y + solved.panels.back.heightCm + 2),
     };
   }
-  // Board-space seam anchors.
-  solved.seams.forEach((seam) => {
-    const a = solved.panels[seam.aKey];
-    const b = solved.panels[seam.bKey];
-    const ea = a?.edges.find((e) => e.id === seam.aEdge);
-    const eb = b?.edges.find((e) => e.id === seam.bEdge);
-    if (a?.place && ea) {
-      seam.ax = round1(a.place.x + ea.x);
-      seam.ay = round1(a.place.y + ea.y);
-    }
-    if (b?.place && eb) {
-      seam.bx = round1(b.place.x + eb.x);
-      seam.by = round1(b.place.y + eb.y);
-    }
-  });
-  const placed = Object.values(solved.panels).filter((p) => p.place);
-  solved.board = {
-    width: round1(Math.max(40, ...placed.map((p) => p.place.x + p.widthCm)) + 2),
-    height: round1(Math.max(40, ...placed.map((p) => p.place.y + p.heightCm)) + 2),
-  };
-  return solved;
 }
 
 export function panelList(solved) {

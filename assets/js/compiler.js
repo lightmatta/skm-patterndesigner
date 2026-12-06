@@ -34,13 +34,41 @@ function defaultSymbol(panel, row, col) {
   return "k";
 }
 
+export function sampleRepeat(rep, row, col) {
+  if (!rep || !(rep.cols > 0) || !(rep.rows > 0)) return null;
+  const scaleX = Math.max(1, Math.round(Number(rep.scaleX) || 1));
+  const scaleY = Math.max(1, Math.round(Number(rep.scaleY) || 1));
+  const periodX = rep.cols * scaleX;
+  const periodY = rep.rows * scaleY;
+  const c = mod(col - Math.round(Number(rep.offsetCol) || 0), periodX);
+  const r = mod(row - Math.round(Number(rep.offsetRow) || 0), periodY);
+  const value = rep.cells?.[`${Math.floor(r / scaleY)},${Math.floor(c / scaleX)}`];
+  if (value === undefined || value === null || value === "") return null;
+  return value;
+}
+
+function mod(n, m) {
+  return ((n % m) + m) % m;
+}
+
 export function symbolAt(doc, panel, sizeCode, row, col, mask = null) {
   const grid = mask || effectiveMask(doc, panel, sizeCode);
-  const edits = doc.charts?.[chartKey(sizeCode, panel.key)]?.stitches || {};
-  const painted = edits[`${row},${col}`];
+  const chart = doc.charts?.[chartKey(sizeCode, panel.key)];
+  const painted = chart?.stitches?.[`${row},${col}`];
   if (painted) return painted;
   if (!isActive(grid[row], col)) return "ns";
+  const tiled = sampleRepeat(chart?.repeats?.stitches, row, col);
+  if (tiled) return tiled;
   return defaultSymbol(panel, row, col);
+}
+
+export function colourAt(doc, sizeCode, panelKey, row, col) {
+  const chart = doc.charts?.[chartKey(sizeCode, panelKey)];
+  const painted = chart?.colours?.[`${row},${col}`];
+  if (painted !== undefined && painted !== null && painted !== "") return Number(painted);
+  const tiled = sampleRepeat(chart?.repeats?.colours, row, col);
+  if (tiled !== null) return Number(tiled);
+  return 0;
 }
 
 export function compileProject(doc, solved) {
@@ -120,8 +148,10 @@ function compilePanel(doc, panel, sizeCode, used) {
 }
 
 function hasCustom(doc, sizeCode, panelKey) {
-  const stitches = doc.charts?.[chartKey(sizeCode, panelKey)]?.stitches || {};
-  return Object.keys(stitches).length > 0;
+  const chart = doc.charts?.[chartKey(sizeCode, panelKey)];
+  if (chart?.stitches && Object.keys(chart.stitches).length) return true;
+  const cells = chart?.repeats?.stitches?.cells;
+  return !!(cells && Object.keys(cells).length);
 }
 
 export function speakRow(tokens) {
@@ -187,12 +217,14 @@ export function analyzeFloats(doc, solved) {
   const found = [];
   solved.panelOrder.forEach((key) => {
     const panel = solved.panels[key];
-    const colours = doc.charts?.[chartKey(solved.sizeCode, key)]?.colours || {};
-    if (!Object.keys(colours).length) return;
+    const chart = doc.charts?.[chartKey(solved.sizeCode, key)];
+    const hasPaint = chart?.colours && Object.keys(chart.colours).length;
+    const hasRepeat = chart?.repeats?.colours?.cells && Object.keys(chart.repeats.colours.cells).length;
+    if (!hasPaint && !hasRepeat) return;
     effectiveMask(doc, panel, solved.sizeCode).forEach((spans, row) => {
       const seq = [];
       spans.forEach(([a, b]) => {
-        for (let c = a; c <= b; c++) seq.push(colours[`${row},${c}`] ?? 0);
+        for (let c = a; c <= b; c++) seq.push(colourAt(doc, solved.sizeCode, key, row, c));
       });
       const present = new Set(seq);
       present.forEach((colour) => {

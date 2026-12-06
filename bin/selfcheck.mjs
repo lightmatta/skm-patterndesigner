@@ -5,7 +5,7 @@ import {
   solveProject,
   solveAll,
 } from "../assets/js/engine.js";
-import { compileProject, analyzeFloats, findRepeat, speakRow } from "../assets/js/compiler.js";
+import { compileProject, analyzeFloats, colourAt, findRepeat, speakRow, symbolAt } from "../assets/js/compiler.js";
 
 const failures = [];
 function check(cond, message) {
@@ -35,8 +35,18 @@ for (const construction of constructions) {
           failures.push(`${construction}/${size}/${closure}/${direction} threw ${error.message}`);
           continue;
         }
-        check(solved.panels.back && (solved.panels.front || solved.panels.frontL), `${construction} missing body`);
-        check(solved.panels.sleeveL && solved.panels.sleeveR, `${construction} missing sleeves`);
+        if (doc.method === "seamless") {
+          const keys = Object.keys(solved.panels);
+          check(keys.length <= 3 && solved.panels.yoke && solved.panels.sleeveL && solved.panels.sleeveR, `${construction} round panels ${keys.join(",")}`);
+          check(!solved.panels.front && !solved.panels.back && !solved.panels.neckband, `${construction} round has extra panels`);
+          check(solved.panels.yoke.schematic?.innerR > 0 && solved.panels.yoke.schematic.outerR > solved.panels.yoke.schematic.innerR, `${construction} neck hole`);
+          const join = solved.panels.yoke.divisions.find((d) => d.id === "sleeveL");
+          check(join && join.sts === solved.panels.sleeveL.topSts, `${construction} sleeve stitch match ${join?.sts} vs ${solved.panels.sleeveL.topSts}`);
+          check(solved.seams.filter((s) => /sleeve join/i.test(s.label)).every((s) => s.ok), `${construction} sleeve joins`);
+        } else {
+          check(solved.panels.back && (solved.panels.front || solved.panels.frontL), `${construction} missing body`);
+          check(solved.panels.sleeveL && solved.panels.sleeveR, `${construction} missing sleeves`);
+        }
         check(solved.yardage.buffered > solved.yardage.meters, `${construction} yardage buffer`);
         check(Math.abs(solved.yardage.buffered - solved.yardage.meters * 1.1) < 0.2, `${construction} buffer is 10%`);
         check(solved.board.width > 10 && solved.board.height > 10, `${construction} board`);
@@ -80,9 +90,21 @@ const drop = solveProject(defaultDocument({ construction: "drop_shoulder", sizes
 check(drop.finished.knittedSleeveCm < drop.finished.sleeveLength, "drop compensation shortens sleeve");
 check(drop.finished.shoulderOverhangCm > 0, "drop overhang");
 
-const yoke = solveProject(defaultDocument({ construction: "circular_yoke", method: "seamless", sizes: ["M"], activeSize: "M" }));
+const yoke = solveProject(defaultDocument({ construction: "circular_yoke", method: "seamless", direction: "top_down", sizes: ["M"], activeSize: "M" }));
 check(yoke.panels.yoke, "yoke panel");
+check(Object.keys(yoke.panels).length === 3, `top-down round panel count ${Object.keys(yoke.panels).join(",")}`);
 check(yoke.finished.yokeSts > yoke.finished.neckSts, "yoke grows toward the underarm");
+check(yoke.panels.yoke.schematic.type === "in-round", "yoke is a full circle");
+
+const baby = solveProject(defaultDocument({ construction: "raglan", method: "seamless", direction: "top_down", sizes: ["0-3m"], activeSize: "0-3m" }));
+check(baby.finished.chest < 55, `infant chest ${baby.finished.chest}`);
+check(baby.panels.yoke.hemSts < 120, `infant body sts ${baby.panels.yoke.hemSts}`);
+
+for (const construction of constructions) {
+  const round = solveProject(defaultDocument({ construction, method: "seamless", direction: "top_down", sizes: ["2y", "14y"], activeSize: "14y" }));
+  check(round.panels.sleeveL.topSts === round.finished.sleeveJoinSts, `${construction} child sleeve join`);
+  check(round.finished.chest > baby.finished.chest, `${construction} child larger than infant`);
+}
 
 const negative = defaultDocument({ easePreset: "negative", sizes: ["M"], activeSize: "M" });
 const neg = solveProject(negative);
@@ -96,6 +118,23 @@ const all = solveAll(defaultDocument({ sizes: SIZE_CODES, activeSize: "M" }));
 check(all.length === SIZE_CODES.length, "all sizes");
 const chests = all.map((s) => s.finished.chest);
 check(chests.every((c, i) => i === 0 || c > chests[i - 1]), "sizes grade upward");
+
+const motif = defaultDocument({ sizes: ["M"], activeSize: "M" });
+motif.charts["M::front"] = {
+  stitches: {},
+  colours: {},
+  repeats: {
+    stitches: { cols: 2, rows: 1, scaleX: 2, scaleY: 1, offsetCol: 1, offsetRow: 0, cells: { "0,0": "p", "0,1": "k" } },
+    colours: { cols: 2, rows: 2, scaleX: 1, scaleY: 1, offsetCol: 0, offsetRow: 0, cells: { "0,0": 1, "0,1": 0, "1,0": 0, "1,1": 1 } },
+  },
+};
+const motifSolved = solveProject(motif);
+check(symbolAt(motif, motifSolved.panels.front, "M", 3, 1) === "p", "repeat offset maps the first motif stitch");
+check(symbolAt(motif, motifSolved.panels.front, "M", 3, 2) === "p", "scale wide repeats the motif cell");
+check(symbolAt(motif, motifSolved.panels.front, "M", 3, 3) === "k", "scale wide advances to the next motif cell");
+check(colourAt(motif, "M", "front", 0, 0) === 1 && colourAt(motif, "M", "front", 0, 2) === 1, "colour repeat tiles");
+motif.charts["M::front"].stitches["3,1"] = "yo";
+check(symbolAt(motif, motifSolved.panels.front, "M", 3, 1) === "yo", "hand edit overrides the repeat");
 
 const repeat = findRepeat(["k", "k", "p", "p", "k", "k", "p", "p", "k", "k", "p", "p"]);
 check(repeat && repeat.chunk.join() === "k,k,p,p" && repeat.reps === 3, "repeat finder");

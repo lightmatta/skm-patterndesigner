@@ -73,8 +73,8 @@ function knitforge_document(array $doc): array
     }
     $doc['title'] = mb_substr($title, 0, 120);
     $doc['version'] = 1;
-    if (!isset($doc['charts']) || !is_array($doc['charts'])) {
-        $doc['charts'] = [];
+    if (!isset($doc['charts']) || !is_array($doc['charts']) || array_is_list($doc['charts'])) {
+        $doc['charts'] = new stdClass();
     }
     if (!isset($doc['sizes']) || !is_array($doc['sizes']) || $doc['sizes'] === []) {
         knitforge_json(['error' => 'Choose at least one size.'], 422);

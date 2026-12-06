@@ -4,6 +4,7 @@ import {
   SIZE_CATALOG,
   SIZE_CODES,
   YARN_WEIGHTS,
+  DEFAULT_HIGHLIGHT,
   defaultDocument,
   solveAll,
   solveProject,
@@ -11,7 +12,10 @@ import {
 import { analyzeFloats, compileProject } from "./compiler.js";
 import { mountCad } from "./cad.js";
 import { mountEditor } from "./editor.js";
+import { mountPreview } from "./preview.js";
 import { applyBind, inspectorHtml } from "./inspector.js";
+
+const HISTORY_LIMIT = 20;
 
 const app = document.getElementById("app");
 const state = {
@@ -30,9 +34,11 @@ const state = {
   future: [],
   save: "saved",
   notes: false,
+  preview: false,
 };
 let cad = null;
 let editor = null;
+let preview = null;
 let saveTimer = 0;
 let gesture = false;
 let shell = false;
@@ -44,7 +50,8 @@ boot();
 
 function boot() {
   const savedTheme = localStorage.getItem("knitforge-theme");
-  if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  document.documentElement.dataset.theme = savedTheme || "light";
+  applyHighlight(DEFAULT_HIGHLIGHT);
   if (app.dataset.installed !== "1") {
     app.innerHTML = `<main class="install-card"><p class="eyebrow">Self-hosted studio</p><h1>Install KnitForge CAD</h1><p>The pattern library needs a SQLite file on this machine before the first jumper can be drafted.</p><p><a class="cta" href="install.php">Create the studio database</a></p></main>`;
     return;
@@ -61,6 +68,9 @@ function route() {
 
 async function showLibrary() {
   shell = false;
+  state.preview = false;
+  preview?.destroy();
+  preview = null;
   cad?.destroy();
   editor?.destroy();
   cad = null;
@@ -205,6 +215,8 @@ async function openProject(id) {
   }
   state.id = id;
   state.doc = payload.document;
+  if (!state.doc.charts || Array.isArray(state.doc.charts)) state.doc.charts = {};
+  if (!state.doc.settings.highlight) state.doc.settings.highlight = DEFAULT_HIGHLIGHT;
   state.history = [];
   state.future = [];
   state.selection = null;
@@ -214,6 +226,7 @@ async function openProject(id) {
   mountLayout(true);
   updateChrome();
   renderRail();
+  if (state.preview) preview?.refresh();
 }
 
 function ensureShell() {
@@ -224,7 +237,10 @@ function ensureShell() {
       <header class="topbar" id="topbar"></header>
       <div class="sizebar" id="sizebar"></div>
       <div class="workspace">
-        <div id="stage" class="stage"></div>
+        <div class="stage-column">
+          <div id="stage" class="stage"></div>
+          <div id="preview" class="preview-dock" hidden></div>
+        </div>
         <aside id="rail" class="rail"></aside>
       </div>
       <section id="notes" class="notes" hidden></section>
@@ -310,6 +326,7 @@ function cadModel() {
 }
 
 function recompute() {
+  applyHighlight(state.doc.settings?.highlight);
   state.solved = solveProject(state.doc);
   state.compiled = compileProject(state.doc, state.solved);
   if (state.notes) renderNotes();
@@ -324,6 +341,7 @@ function touch() {
 function refreshStage() {
   if (state.workspace === "layout" && cad) cad.render(cadModel());
   else editor?.refresh();
+  if (state.preview) preview?.refresh();
 }
 
 function renderRail() {
@@ -381,8 +399,8 @@ function updateChrome() {
     <span class="badge">${doc.direction === "top_down" ? "Top-down" : "Bottom-up"}</span>
     <span class="badge">${doc.method === "seamless" ? "Seamless" : "Seamed"}</span>
     <div class="spacer"></div>
-    <button class="icon-btn" type="button" data-act="undo" title="Undo">Undo</button>
-    <button class="icon-btn" type="button" data-act="redo" title="Redo">Redo</button>
+    <button class="icon-btn" type="button" data-act="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button class="icon-btn" type="button" data-act="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
     <button class="icon-btn" type="button" data-act="save">Save</button>
     <button class="icon-btn" type="button" data-act="notes">${state.notes ? "Hide instructions" : "Instructions"}</button>
     <button class="cta" type="button" data-act="export">Export pattern (PDF)</button>`;
@@ -403,7 +421,9 @@ function updateChrome() {
     <button type="button" class="icon-btn ${state.easeOverlay ? "on" : ""}" data-act="ease">Ease</button>
     <button type="button" class="icon-btn" data-act="fit">Fit</button>` : `<button type="button" class="text-btn" data-act="back">← Back to garment layout</button>`}
     <button type="button" class="icon-btn" data-act="units">${doc.units}</button>
+    <button type="button" class="icon-btn ${state.preview ? "on" : ""}" data-act="preview">3D preview</button>
     <button type="button" class="icon-btn" data-act="theme">${document.documentElement.dataset.theme === "light" ? "Dark" : "Light"}</button>`;
+  applyHighlight(state.doc.settings?.highlight);
   updateStatus();
 }
 
@@ -456,6 +476,7 @@ function onClick(event) {
     renderRail();
     refreshStage();
   }
+  if (act === "preview") togglePreview();
   if (act === "theme") {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
@@ -510,13 +531,14 @@ function onKey(event) {
 
 function pushUndo() {
   state.history.push(JSON.stringify(state.doc));
-  if (state.history.length > 60) state.history.shift();
+  if (state.history.length > HISTORY_LIMIT) state.history.shift();
   state.future = [];
 }
 
 function undo() {
   if (!state.history.length) return;
   state.future.push(JSON.stringify(state.doc));
+  if (state.future.length > HISTORY_LIMIT) state.future.shift();
   state.doc = JSON.parse(state.history.pop());
   afterHistory();
 }
@@ -660,6 +682,7 @@ async function exportPdf() {
       heightCm: panel.heightCm,
       hemSts: panel.hemSts,
       rows: panel.rows,
+      schematic: panel.schematic || null,
     }])),
   };
   const response = await fetch("api/export.php", {
@@ -692,7 +715,55 @@ async function removeProject(id) {
   showLibrary();
 }
 
+function togglePreview() {
+  state.preview = !state.preview;
+  const dock = document.getElementById("preview");
+  if (!dock) return;
+  dock.hidden = !state.preview;
+  if (state.preview) {
+    preview?.destroy();
+    preview = mountPreview(dock, { get: () => ({ doc: state.doc, solved: state.solved }) });
+  } else {
+    preview?.destroy();
+    preview = null;
+  }
+  updateChrome();
+}
+
+function applyHighlight(hex) {
+  const colour = /^#[0-9a-fA-F]{6}$/.test(hex || "") ? hex : DEFAULT_HIGHLIGHT;
+  const root = document.documentElement;
+  root.style.setProperty("--accent", colour);
+  root.style.setProperty("--copper", colour);
+  root.style.setProperty("--accent-soft", mixHex(colour, "#ffffff", 0.84));
+  root.style.setProperty("--accent-hover", mixHex(colour, "#000000", 0.16));
+  const ink = luminance(colour) > 0.62 ? "#1a1a1a" : "#ffffff";
+  root.style.setProperty("--accent-ink", ink);
+  root.style.setProperty("--copper-ink", ink);
+}
+
+function mixHex(a, b, t) {
+  const pa = rgb(a);
+  const pb = rgb(b);
+  const ch = (i) => Math.round(pa[i] + (pb[i] - pa[i]) * t).toString(16).padStart(2, "0");
+  return `#${ch(0)}${ch(1)}${ch(2)}`;
+}
+
+function rgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function luminance(hex) {
+  const [r, g, b] = rgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 function bodySts(solved) {
+  if (solved.panels.yoke && !solved.panels.front && !solved.panels.back) return solved.panels.yoke.hemSts || 0;
   const front = solved.panels.front?.hemSts || ((solved.panels.frontL?.hemSts || 0) + (solved.panels.frontR?.hemSts || 0));
   return front + (solved.panels.back?.hemSts || 0);
 }
