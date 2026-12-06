@@ -2,6 +2,7 @@
  * High-resolution yarn tiles for the 3D preview.
  * Each stitch cell samples one 1024² tile, so a close zoom shows plies and fibres.
  * The atlas is 1024×4096: knit, purl, cable, and a spare knit row.
+ * The knit row is the V from the stockinette swatch when that image is loaded.
  */
 
 const ROWS = 4;
@@ -163,6 +164,22 @@ function cablePaths(size) {
   return [underBack, over, underFront];
 }
 
+function paintKnitImage(albedo, height, tile, row, image) {
+  const y = row * tile;
+  albedo.save();
+  height.save();
+  albedo.translate(0, y);
+  height.translate(0, y);
+  albedo.imageSmoothingEnabled = true;
+  height.imageSmoothingEnabled = true;
+  albedo.imageSmoothingQuality = "high";
+  height.imageSmoothingQuality = "high";
+  albedo.drawImage(image, 0, 0, tile, tile);
+  height.drawImage(image, 0, 0, tile, tile);
+  albedo.restore();
+  height.restore();
+}
+
 function paintTile(albedo, height, tile, row, paths, radius) {
   const y = row * tile;
   albedo.save();
@@ -211,19 +228,25 @@ function normalsFrom(height) {
 
 let cached = null;
 
-export function buildYarnAtlas(tile = 1024) {
+export function buildYarnAtlas(tile = 1024, knitImage = null) {
   const size = tile === 512 || tile === 256 ? tile : 1024;
-  if (cached && cached.tile === size) return cached;
+  const stamp = knitImage && knitImage.width ? `${knitImage.width}x${knitImage.height}` : "";
+  if (cached && cached.tile === size && cached.stamp === stamp) return cached;
   const albedo = document.createElement("canvas");
   const height = document.createElement("canvas");
   albedo.width = height.width = size;
   albedo.height = height.height = size * ROWS;
   const actx = albedo.getContext("2d");
   const hctx = height.getContext("2d");
-  paintTile(actx, hctx, size, 0, knitPaths(size), size * 0.155);
+  if (stamp) {
+    paintKnitImage(actx, hctx, size, 0, knitImage);
+    paintKnitImage(actx, hctx, size, 3, knitImage);
+  } else {
+    paintTile(actx, hctx, size, 0, knitPaths(size), size * 0.155);
+    paintTile(actx, hctx, size, 3, knitPaths(size), size * 0.155);
+  }
   paintTile(actx, hctx, size, 1, purlPaths(size), size * 0.16);
   paintTile(actx, hctx, size, 2, cablePaths(size), size * 0.13);
-  paintTile(actx, hctx, size, 3, knitPaths(size), size * 0.155);
-  cached = { tile: size, albedo, normal: normalsFrom(height) };
+  cached = { tile: size, stamp, albedo, normal: normalsFrom(height) };
   return cached;
 }

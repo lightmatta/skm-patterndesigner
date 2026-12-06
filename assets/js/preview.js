@@ -26,13 +26,18 @@ export function mountPreview(dock, api) {
   const yarnTile = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 4096 ? 1024 : 512;
   let yarnTex = null;
   let normalTex = null;
-  try {
-    const atlas = buildYarnAtlas(yarnTile);
-    yarnTex = textureOf(gl, atlas.albedo, false, false);
-    normalTex = textureOf(gl, atlas.normal, false, false);
-  } catch (error) {
-    console.error(error);
+  function installYarn(knitImage) {
+    try {
+      const atlas = buildYarnAtlas(yarnTile, knitImage);
+      if (yarnTex) gl.deleteTexture(yarnTex);
+      if (normalTex) gl.deleteTexture(normalTex);
+      yarnTex = textureOf(gl, atlas.albedo, false, false);
+      normalTex = textureOf(gl, atlas.normal, false, false);
+    } catch (error) {
+      console.error(error);
+    }
   }
+  installYarn(null);
 
   const program = link(gl, VERT, FRAG);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
@@ -237,6 +242,14 @@ export function mountPreview(dock, api) {
     draw();
   }, { passive: false, signal: abort.signal });
   window.addEventListener("resize", () => { resize(); draw(); }, listen);
+
+  const knitV = new Image();
+  knitV.onload = () => {
+    if (abort.signal.aborted) return;
+    installYarn(knitV);
+    draw();
+  };
+  knitV.src = "assets/img/knit-v.png";
 
   refresh();
   requestAnimationFrame(() => { resize(); draw(); });
