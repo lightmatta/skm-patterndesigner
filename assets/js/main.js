@@ -14,6 +14,7 @@ import { mountCad } from "./cad.js";
 import { mountEditor } from "./editor.js";
 import { mountPreview } from "./preview.js";
 import { ensureClassicLibrary } from "./motifs.js";
+import { copyRepeatsToSize } from "./repeats.js";
 import { applyBind, inspectorHtml } from "./inspector.js";
 
 const HISTORY_LIMIT = 20;
@@ -609,8 +610,10 @@ function openSizeMenu(anchor) {
     const code = event.target.dataset.size;
     if (!code) return;
     pushUndo();
+    const from = state.doc.activeSize;
     state.doc.sizes.push({ code, measurements: { ...SIZE_CATALOG[code] }, cadence: null });
     state.doc.sizes.sort((a, b) => SIZE_CODES.indexOf(a.code) - SIZE_CODES.indexOf(b.code));
+    copyRepeatsToSize(state.doc, from, code);
     state.doc.activeSize = code;
     recompute();
     updateChrome();

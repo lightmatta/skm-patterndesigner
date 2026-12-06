@@ -10,6 +10,7 @@ import { CLASSIC_MOTIFS } from "../assets/js/motifs.js";
 import { SIZE_CHARTS } from "../assets/js/sizeCharts.js";
 import { buildMannequin } from "../assets/js/MannequinBuilder.js";
 import { buildGarmentGeometry } from "../assets/js/GarmentDrapeEngine.js";
+import { copyRepeatsToSize } from "../assets/js/repeats.js";
 
 const failures = [];
 function check(cond, message) {
@@ -245,6 +246,31 @@ check(draped.metrics.chestRx > woman.metrics.chestRx, "garment sits outside the 
 check(draped.parts.length === 2 && draped.parts[0].geom.idx.length > 100, "draped body and sleeves");
 const maxIndex = Math.max(...draped.parts[0].geom.idx, ...woman.geom.idx);
 check(maxIndex < 65535 && maxIndex < woman.geom.pos.length / 3, "preview meshes fit a 16-bit index");
+
+const graded = defaultDocument({ sizes: ["M", "L"], activeSize: "M" });
+graded.library = [
+  { id: "rib", kind: "stitches", cols: 2, rows: 2, cells: { "0,0": "k", "0,1": "p", "1,0": "p", "1,1": "k" } },
+  { id: "band", kind: "colours", cols: 1, rows: 1, cells: { "0,0": 1 } },
+  { id: "cross", kind: "cables", cols: 4, rows: 2, cells: { "0,0": "C4F", "0,1": "cont", "0,2": "cont", "0,3": "cont" } },
+];
+graded.charts["M::front"] = {
+  stitches: { "3,3": "yo" },
+  colours: {},
+  motifs: {
+    stitches: [{ id: "a", motifId: "rib", axis: "x", originCol: 0, originRow: 8, scaleX: 1, scaleY: 1, at: 1 }],
+    colours: [{ id: "b", motifId: "band", axis: "y", originCol: 6, originRow: 0, scaleX: 1, scaleY: 1, at: 2 }],
+    cables: [{ id: "c", motifId: "cross", axis: "both", originCol: 0, originRow: 0, scaleX: 1, scaleY: 1, at: 3 }],
+  },
+};
+check(copyRepeatsToSize(graded, "M", "L") === 3, "adding a size copies stitch, colour, and cable repeats");
+const gradedSolved = solveProject({ ...graded, activeSize: "L" });
+check(symbolAt(graded, gradedSolved.panels.front, "L", 9, 1) === "k", "copied left-to-right stitch repeat");
+check(colourAt(graded, "L", "front", 4, 6) === 1, "copied top-to-bottom colour repeat");
+check(symbolAt(graded, gradedSolved.panels.front, "L", 0, 0) === "C4F", "copied all-over cable repeat");
+check(symbolAt(graded, gradedSolved.panels.front, "L", 3, 3) !== "yo", "hand-painted cells stay on the source size");
+graded.charts["L::front"].motifs.stitches[0].originCol = 9;
+copyRepeatsToSize(graded, "M", "L");
+check(graded.charts["L::front"].motifs.stitches[0].originCol === 9, "existing placements on the new size are kept");
 
 if (failures.length) {
   console.error(`SELF-CHECK FAILED (${failures.length})`);

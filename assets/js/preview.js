@@ -1,17 +1,18 @@
 import { BODY_FORMS } from "./sizeCharts.js";
 import { buildPreviewModel, garmentTextures } from "./GarmentDrapeEngine.js";
+import { buildYarnAtlas } from "./yarnAtlas.js";
 
 /**
  * Orbit preview. The dress form is lofted from the size chart, and the
- * knitted shell sits over it by the pattern ease. Zooming in shows a
- * stitch bump map at the garment gauge.
+ * knitted shell sits over it by the pattern ease. The camera orbits the
+ * garment centre. Zooming in samples a yarn-fibre atlas and its normal map.
  */
 export function mountPreview(dock, api) {
   dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-hud"></div>`;
   const canvas = dock.querySelector("canvas");
   const hud = dock.querySelector(".preview-hud");
   const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
-  const camera = { yaw: 0.55, pitch: 0.22, distance: 120, panX: 0, panY: 30, fitted: false, key: "" };
+  const camera = { yaw: 0.55, pitch: 0.22, distance: 120, fov: 0.72, panX: 0, panY: 0, fitted: false, key: "" };
   let dragging = null;
   let buffers = null;
   const abort = new AbortController();
@@ -20,6 +21,17 @@ export function mountPreview(dock, api) {
   if (!gl) {
     hud.textContent = "This browser cannot start the 3D preview.";
     return { refresh() {}, destroy() { abort.abort(); dock.innerHTML = ""; } };
+  }
+
+  const yarnTile = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 4096 ? 1024 : 512;
+  let yarnTex = null;
+  let normalTex = null;
+  try {
+    const atlas = buildYarnAtlas(yarnTile);
+    yarnTex = textureOf(gl, atlas.albedo, false, false);
+    normalTex = textureOf(gl, atlas.normal, false, false);
+  } catch (error) {
+    console.error(error);
   }
 
   const program = link(gl, VERT, FRAG);
@@ -40,6 +52,8 @@ export function mountPreview(dock, api) {
     fill: gl.getUniformLocation(program, "uFill"),
     textured: gl.getUniformLocation(program, "uTextured"),
     bump: gl.getUniformLocation(program, "uBump"),
+    yarn: gl.getUniformLocation(program, "uYarn"),
+    normal: gl.getUniformLocation(program, "uNormal"),
     color: gl.getUniformLocation(program, "uColor"),
     alpha: gl.getUniformLocation(program, "uAlpha"),
     grid: gl.getUniformLocation(program, "uGrid"),
@@ -79,6 +93,8 @@ export function mountPreview(dock, api) {
     release(gl, buffers);
     const model = buildPreviewModel(doc, solved);
     const textures = garmentTextures(doc, solved);
+    const geoms = [model.mannequin.geom, ...model.garment.parts.map((part) => part.geom)];
+    centerGeoms(geoms);
     buffers = {
       body: meshFrom(gl, model.mannequin.geom, null, null),
       garment: model.garment.parts.map((part) => {
@@ -95,8 +111,8 @@ export function mountPreview(dock, api) {
       camera.fitted = true;
     }
     if (camera.size !== solved.sizeCode) {
-      camera.panY = buffers.height * 0.46;
       camera.panX = 0;
+      camera.panY = 0;
       camera.size = solved.sizeCode;
     }
     paintHud(doc);
@@ -130,11 +146,17 @@ export function mountPreview(dock, api) {
     gl.clearColor(0.965, 0.965, 0.965, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const aspect = canvas.width / Math.max(1, canvas.height);
-    const mvp = multiply(perspective(0.72, aspect, 0.4, 900), look(camera));
+    const mvp = multiply(perspective(camera.fov || 0.72, aspect, 0.2, 900), look(camera));
     gl.useProgram(program);
     gl.uniformMatrix4fv(locs.mvp, false, mvp);
     gl.uniform3f(locs.light, 0.32, 0.86, 0.42);
     gl.uniform3f(locs.fill, -0.55, 0.25, -0.35);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, yarnTex);
+    gl.uniform1i(locs.yarn, 2);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, normalTex);
+    gl.uniform1i(locs.normal, 3);
     if (visible) {
       gl.uniform1f(locs.textured, 0);
       gl.uniform1f(locs.bump, 0);
@@ -202,7 +224,7 @@ export function mountPreview(dock, api) {
       camera.panY = dragging.panY - dy * 0.08;
     } else {
       camera.yaw = dragging.yaw + dx * 0.01;
-      camera.pitch = Math.max(-1.15, Math.min(1.15, dragging.pitch + dy * 0.01));
+      camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch - dy * 0.01));
     }
     draw();
   }, listen);
@@ -210,7 +232,8 @@ export function mountPreview(dock, api) {
   canvas.addEventListener("auxclick", (event) => { if (event.button === 1) event.preventDefault(); }, listen);
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
-    camera.distance = Math.max(12, Math.min(420, camera.distance * (event.deltaY < 0 ? 0.92 : 1.08)));
+    const zoomIn = event.deltaY < 0;
+    camera.fov = Math.max(0.005, Math.min(0.95, (camera.fov || 0.72) * (zoomIn ? 0.78 : 1.28)));
     draw();
   }, { passive: false, signal: abort.signal });
   window.addEventListener("resize", () => { resize(); draw(); }, listen);
@@ -222,6 +245,8 @@ export function mountPreview(dock, api) {
     destroy() {
       abort.abort();
       release(gl, buffers);
+      if (yarnTex) gl.deleteTexture(yarnTex);
+      if (normalTex) gl.deleteTexture(normalTex);
       dock.innerHTML = "";
     },
   };
@@ -250,17 +275,52 @@ function solidCanvas(fill = "#d7d0c4") {
   return canvas;
 }
 
-function textureOf(gl, image, nearest) {
+function textureOf(gl, image, nearest, mipmap = false) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-  const filter = nearest ? gl.NEAREST : gl.LINEAR;
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (mipmap) {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  } else {
+    const filter = nearest ? gl.NEAREST : gl.LINEAR;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  }
   return texture;
+}
+
+function centerGeoms(geoms) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  geoms.forEach((geom) => {
+    for (let i = 0; i < geom.pos.length; i += 3) {
+      minX = Math.min(minX, geom.pos[i]);
+      maxX = Math.max(maxX, geom.pos[i]);
+      minY = Math.min(minY, geom.pos[i + 1]);
+      maxY = Math.max(maxY, geom.pos[i + 1]);
+      minZ = Math.min(minZ, geom.pos[i + 2]);
+      maxZ = Math.max(maxZ, geom.pos[i + 2]);
+    }
+  });
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const cz = (minZ + maxZ) / 2;
+  geoms.forEach((geom) => {
+    for (let i = 0; i < geom.pos.length; i += 3) {
+      geom.pos[i] -= cx;
+      geom.pos[i + 1] -= cy;
+      geom.pos[i + 2] -= cz;
+    }
+  });
 }
 
 function paintMesh(gl, locs, mesh) {
@@ -420,6 +480,8 @@ varying vec3 vTan;
 varying vec2 vUv;
 uniform sampler2D uTex;
 uniform sampler2D uSymbol;
+uniform sampler2D uYarn;
+uniform sampler2D uNormal;
 uniform vec3 uLight;
 uniform vec3 uFill;
 uniform vec3 uColor;
@@ -441,44 +503,27 @@ float lineDist(vec2 p, vec2 a, vec2 b) {
   return length(pa - ba * h);
 }
 
-float stitchHeight(vec2 uv) {
-  vec2 g = vec2(uv.x * uGrid.x, uv.y * uGrid.y);
-  vec2 cell = (floor(g) + 0.5) / uGrid;
-  float id = texture2D(uSymbol, cell).r;
-  vec2 f = fract(g);
-  float edge = smoothstep(0.0, 0.06, f.x) * smoothstep(1.0, 0.94, f.x);
-  if (id < 0.12) return 0.08;
-  if (id > 0.7) {
-    float d1 = abs(f.y - mix(0.82, 0.18, f.x));
-    float d2 = abs(f.y - mix(0.18, 0.82, f.x));
-    return max(smoothstep(0.16, 0.02, d1), smoothstep(0.16, 0.02, d2)) * edge;
-  }
-  if (id > 0.38) {
-    float band = abs(f.y - 0.58);
-    return smoothstep(0.28, 0.02, band) * edge;
-  }
-  float vline = abs(f.y - (0.2 + abs(f.x - 0.5) * 1.2));
-  return (0.02 + smoothstep(0.2, 0.0, vline)) * edge;
-}
-
 void main() {
   vec3 n = normalize(vNor);
-  vec3 t = normalize(vTan);
-  vec3 b = normalize(cross(n, t));
-  if (uTextured > 0.5 && uBump > 0.0) {
-    vec2 e = vec2(1.0 / max(8.0, uGrid.x), 1.0 / max(8.0, uGrid.y));
-    float h = stitchHeight(vUv);
-    float hx = stitchHeight(vUv + vec2(e.x, 0.0)) - h;
-    float hy = stitchHeight(vUv + vec2(0.0, e.y)) - h;
-    n = normalize(n - t * hx * uBump - b * hy * uBump);
-  }
-  float key = max(0.0, dot(n, normalize(uLight)));
-  float fill = max(0.0, dot(n, normalize(uFill)));
-  float hemi = n.y * 0.5 + 0.5;
-  float shade = 0.46 + 0.42 * key + 0.14 * fill + 0.1 * hemi;
   vec3 rgb = uColor;
   if (uTextured > 0.5) {
-    rgb = texture2D(uTex, vUv).rgb;
+    vec2 g = vec2(vUv.x * uGrid.x, vUv.y * uGrid.y);
+    vec2 f = fract(g);
+    vec2 cell = (floor(g) + 0.5) / max(uGrid, vec2(1.0));
+    vec2 dyeUv = (floor(g) + vec2(0.15, 0.15)) / max(uGrid, vec2(1.0));
+    float id = texture2D(uSymbol, cell).r;
+    float row = 0.0;
+    if (id > 0.7) row = 2.0;
+    else if (id > 0.38) row = 1.0;
+    vec2 auv = vec2(f.x, (row + f.y) * 0.25);
+    if (uBump > 0.0) {
+      vec3 t = normalize(vTan);
+      vec3 bitan = normalize(cross(n, t));
+      vec3 nTex = texture2D(uNormal, auv).rgb * 2.0 - 1.0;
+      n = normalize(t * nTex.x + bitan * nTex.y + n * nTex.z);
+    }
+    vec3 fiber = texture2D(uYarn, auv).rgb;
+    rgb = texture2D(uTex, dyeUv).rgb * (0.42 + fiber * 1.15);
     float su = fract(vUv.x);
     float side = min(su, min(1.0 - su, abs(su - 0.5)));
     float seam = smoothstep(0.018, 0.0, side) * uSeam;
@@ -493,10 +538,12 @@ void main() {
     float raglan = uRaglan * smoothstep(0.02, 0.0, rag);
     float groove = clamp(max(max(seam, shoulder * 0.85), max(yoke, raglan)), 0.0, 1.0);
     rgb *= mix(1.0, 0.62, groove);
-    float spec = pow(max(0.0, dot(n, normalize(uLight))), 48.0);
-    rgb += spec * 0.05;
-    float relief = stitchHeight(vUv);
-    rgb *= 0.58 + 0.7 * relief;
+    float spec = pow(max(0.0, dot(n, normalize(uLight))), 20.0);
+    rgb += spec * 0.22;
   }
+  float key = max(0.0, dot(n, normalize(uLight)));
+  float fill = max(0.0, dot(n, normalize(uFill)));
+  float hemi = n.y * 0.5 + 0.5;
+  float shade = 0.58 + 0.36 * key + 0.12 * fill + 0.06 * hemi;
   gl_FragColor = vec4(rgb * shade, uAlpha);
 }`;
