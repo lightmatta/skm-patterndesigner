@@ -111,6 +111,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.02e
 .preview-dock { position: relative; height: 42%; min-height: 220px; border-top: 1px solid var(--line); background: #f7f7f7; }
 .preview-dock[hidden] { display: none; }
 .preview-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+.preview-marquee { position: absolute; display: none; border: 1px solid #2a9a45; background: rgba(42, 154, 69, 0.16); pointer-events: none; z-index: 3; }
 .preview-hud { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; max-height: 46%; overflow: auto; }
 .preview-note { font-size: 0.75rem; color: var(--muted); background: rgba(255,255,255,0.88); border-radius: 999px; padding: 0.25rem 0.55rem; display: inline-flex; align-items: center; gap: 0.35rem; }
 .preview-hud select, .preview-hud input[type="color"] { background: #fff; border: 1px solid var(--line); border-radius: 8px; }

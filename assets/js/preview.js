@@ -25,8 +25,9 @@ import {
  * garment centre. Zooming in samples a yarn-fibre atlas and its normal map.
  */
 export function mountPreview(dock, api) {
-  dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-hud"></div><div class="preview-fit"></div>`;
+  dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-marquee"></div><div class="preview-hud"></div><div class="preview-fit"></div>`;
   const canvas = dock.querySelector("canvas");
+  const marqueeEl = dock.querySelector(".preview-marquee");
   const hud = dock.querySelector(".preview-hud");
   const fitBar = dock.querySelector(".preview-fit");
   const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
@@ -38,6 +39,8 @@ export function mountPreview(dock, api) {
   let selection = [];
   let modelSelected = false;
   let axisLock = null;
+  let garmentGhost = false;
+  let wireframe = false;
   let relaxFrame = 0;
   let lastMvp = null;
   const abort = new AbortController();
@@ -145,11 +148,11 @@ export function mountPreview(dock, api) {
     });
     const center = centerGeoms(geoms);
     buffers = {
-      body: meshFrom(gl, model.mannequin.geom, null, null),
+      body: meshFrom(gl, model.mannequin.geom, null, null, 0, 0),
       garment: model.garment.parts.map((part) => {
         const maps = part.role === "sleeve" ? textures.sleeve : textures.body;
         return {
-          mesh: meshFrom(gl, part.geom, maps?.color, maps?.symbol),
+          mesh: meshFrom(gl, part.geom, maps?.color, maps?.symbol, part.cols, part.rows),
           part,
         };
       }),
@@ -258,8 +261,8 @@ export function mountPreview(dock, api) {
     const tone = doc.settings?.bodyTone || "#d7d0c4";
     const opacity = doc.settings?.bodyOpacity ?? 1;
     const navigate = editing
-      ? "Middle mouse orbits · Ctrl orbits the workspace · Shift+middle pans · scroll zooms"
-      : "Drag to rotate · scroll to zoom · middle mouse to pan";
+      ? "Middle mouse orbits the view · Ctrl+middle orbits the garment · Ctrl+left pans · Shift+middle pans reversed · Ctrl+X ghost · Ctrl+W wire"
+      : "Drag to rotate · scroll to zoom · middle mouse to pan · Ctrl+X ghost · Ctrl+W wire";
     hud.innerHTML = `<span class="preview-note">${navigate}</span>
       ${doc.sizes.map((size) => `<button type="button" class="size-tab ${size.code === doc.activeSize ? "on" : ""}" data-act="size" data-size="${escapeHtml(size.code)}">${escapeHtml(size.code)}</button>`).join("")}
       <label class="preview-note">Form
@@ -298,7 +301,7 @@ export function mountPreview(dock, api) {
       <button type="button" class="size-tab" data-fit="relax" ${editing ? "" : "disabled"}>Relax</button>
       <button type="button" class="size-tab" data-fit="bake" ${editing ? "" : "disabled"}>Bake fit</button>
       <button type="button" class="size-tab" data-fit="reset" ${editing ? "" : "disabled"}>Reset</button>
-      <span class="preview-note">${editing ? `Select the garment or a seam. Drag an arrow to move on X, Y, or Z.${axisNote}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
+      <span class="preview-note">${editing ? `Drag a box around points. A selected seam turns green. Arrows move the selection.${axisNote}${garmentGhost ? " Ghost on." : ""}${wireframe ? " Wireframe on." : ""}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
   }
 
   function draw() {
@@ -324,6 +327,10 @@ export function mountPreview(dock, api) {
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, normalTex);
     gl.uniform1i(locs.normal, 3);
+    if (wireframe) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1, 1);
+    }
     if (visible) {
       gl.uniform1f(locs.textured, 0);
       gl.uniform1f(locs.bump, 0);
@@ -334,7 +341,7 @@ export function mountPreview(dock, api) {
     }
     gl.uniform1f(locs.textured, 1);
     gl.uniform1f(locs.bump, 8.0);
-    gl.uniform1f(locs.alpha, 1);
+    gl.uniform1f(locs.alpha, garmentGhost ? 0.5 : 1);
     buffers.garment.forEach(({ mesh, part }) => {
       gl.uniform2f(locs.grid, part.grid[0], part.grid[1]);
       gl.uniform1f(locs.seam, part.seam);
@@ -345,6 +352,11 @@ export function mountPreview(dock, api) {
       gl.uniform1f(locs.yokeV, part.yokeV);
       paintMesh(gl, locs, mesh);
     });
+    if (wireframe) {
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      if (visible) paintWire(gl, markerProgram, markerLocs, mvp, buffers.body);
+      buffers.garment.forEach(({ mesh }) => paintWire(gl, markerProgram, markerLocs, mvp, mesh));
+    }
     lastMvp = mvp;
     if (editing && session) drawMarkers(mvp);
   }
@@ -394,16 +406,17 @@ export function mountPreview(dock, api) {
       seams.get(key).push(handle);
     });
     seams.forEach((group) => {
-      const on = group.some((handle) => selected.has(handle.id));
+      const seamOn = group.length > 0 && group.every((handle) => selected.has(handle.id));
       const line = [];
       group.sort((a, b) => a.gu + a.gv - (b.gu + b.gv)).forEach((handle) => {
         line.push(...handlePoint(handle));
       });
-      paintMarker(gl, markerLocs, line, gl.LINE_STRIP, on ? [0.86, 0.42, 0.16, 1] : [0.22, 0.4, 0.78, 0.95]);
+      paintMarker(gl, markerLocs, line, gl.LINE_STRIP, seamOn ? [0.16, 0.74, 0.32, 1] : [0.22, 0.4, 0.78, 0.95]);
     });
     fit.handles.forEach((handle) => {
       const on = selected.has(handle.id);
-      const color = handle.lifted ? (on ? [0.9, 0.28, 0.16, 1] : [0.86, 0.52, 0.16, 1]) : (on ? [0.95, 0.48, 0.18, 1] : [0.24, 0.45, 0.86, 1]);
+      const seamOn = fit.handles.filter((item) => item.part === handle.part && item.seam === handle.seam).every((item) => selected.has(item.id));
+      const color = seamOn ? [0.16, 0.74, 0.32, 1] : handle.lifted ? (on ? [0.9, 0.28, 0.16, 1] : [0.86, 0.52, 0.16, 1]) : (on ? [0.95, 0.48, 0.18, 1] : [0.24, 0.45, 0.86, 1]);
       const worldPerPx = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
       paintMarker(gl, markerLocs, gem(handlePoint(handle), Math.max(1.4, worldPerPx * 7)), gl.TRIANGLES, color);
     });
@@ -531,16 +544,64 @@ export function mountPreview(dock, api) {
     draw();
   }, listen);
 
+  function canvasPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function showMarquee(x0, y0, x1, y1) {
+    marqueeEl.style.display = "block";
+    marqueeEl.style.left = `${Math.min(x0, x1)}px`;
+    marqueeEl.style.top = `${Math.min(y0, y1)}px`;
+    marqueeEl.style.width = `${Math.abs(x1 - x0)}px`;
+    marqueeEl.style.height = `${Math.abs(y1 - y0)}px`;
+  }
+
+  function hideMarquee() {
+    marqueeEl.style.display = "none";
+  }
+
+  function selectInRect(x0, y0, x1, y1, add) {
+    const fit = liveFit();
+    if (!fit || !lastMvp) return;
+    const left = Math.min(x0, x1);
+    const right = Math.max(x0, x1);
+    const top = Math.min(y0, y1);
+    const bottom = Math.max(y0, y1);
+    const ids = [];
+    fit.handles.forEach((handle) => {
+      const screen = projectPoint(canvas, handlePoint(handle), lastMvp);
+      if (screen.x >= left && screen.x <= right && screen.y >= top && screen.y <= bottom) ids.push(handle.id);
+    });
+    if (add) {
+      const idsNow = new Set(selection);
+      ids.forEach((id) => idsNow.add(id));
+      selection = [...idsNow];
+    } else selection = ids;
+    modelSelected = false;
+  }
+
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
     if (editing && event.button === 1) {
       if (event.shiftKey) {
-        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY };
+        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, reverseX: true, reverseY: true };
+      } else if (event.ctrlKey) {
+        const center = objectCenter();
+        camera.pivot = center;
+        camera.panX = 0;
+        camera.panY = 0;
+        camera.panZ = 0;
+        dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
       } else {
-        camera.pivot = event.ctrlKey ? [0, 0, 0] : objectCenter();
         dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
       }
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (editing && event.button === 0 && event.ctrlKey) {
+      dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, reverseX: false, reverseY: true };
       canvas.setPointerCapture(event.pointerId);
       return;
     }
@@ -576,19 +637,9 @@ export function mountPreview(dock, api) {
         canvas.setPointerCapture(event.pointerId);
         return;
       }
-      if (pickGarment(event)) {
-        selection = [];
-        modelSelected = true;
-        dragging = { kind: "model", moved: false, x: event.clientX, y: event.clientY, axis: null, anchor: objectCenter() };
-        paintFit();
-        draw();
-        canvas.setPointerCapture(event.pointerId);
-        return;
-      }
-      selection = [];
-      modelSelected = false;
-      paintFit();
-      draw();
+      const point = canvasPoint(event);
+      dragging = { kind: "marquee", x: event.clientX, y: event.clientY, cx: point.x, cy: point.y, ex: point.x, ey: point.y, garment: pickGarment(event), active: false, add: event.shiftKey };
+      canvas.setPointerCapture(event.pointerId);
       return;
     }
     if (event.button === 0) camera.pivot = objectCenter();
@@ -599,6 +650,14 @@ export function mountPreview(dock, api) {
     if (!dragging) return;
     const dx = event.clientX - dragging.x;
     const dy = event.clientY - dragging.y;
+    if (dragging.kind === "marquee") {
+      const point = canvasPoint(event);
+      dragging.ex = point.x;
+      dragging.ey = point.y;
+      if (!dragging.active && Math.hypot(point.x - dragging.cx, point.y - dragging.cy) > 4) dragging.active = true;
+      if (dragging.active) showMarquee(dragging.cx, dragging.cy, point.x, point.y);
+      return;
+    }
     if (dragging.kind === "fit" || dragging.kind === "model") {
       dragging.x = event.clientX;
       dragging.y = event.clientY;
@@ -609,36 +668,60 @@ export function mountPreview(dock, api) {
       const fit = liveFit();
       const axis = dragging.axis || axisLock;
       if (fit && (dx || dy)) {
-        const delta = worldDelta(camera, canvas, dx, dy, dragging.anchor || objectCenter());
+        let delta = worldDelta(camera, canvas, dx, dy, dragging.anchor || objectCenter());
+        if (axis === "z") delta = [delta[0], delta[1], -delta[2]];
         if (dragging.kind === "model") translateModel(fit, delta, axis);
         else dragHandles(fit, session.parts, session.surface, dragging.ids, delta, axis);
         syncGarment(fit.handles, fit.translation);
       }
     } else if (dragging.kind === "pan" || (dragging.kind === "view" && dragging.button === 1)) {
-      camera.panX = dragging.panX + dx * 0.08;
-      camera.panY = dragging.panY + (dragging.kind === "pan" ? dy : -dy) * 0.08;
+      const signX = dragging.reverseX ? -1 : 1;
+      const signY = dragging.reverseY ? 1 : -1;
+      camera.panX = dragging.panX + signX * dx * 0.08;
+      camera.panY = dragging.panY + signY * dy * 0.08;
     } else {
       camera.yaw = dragging.yaw + dx * 0.01;
       camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch - dy * 0.01));
     }
     draw();
   }, listen);
-  canvas.addEventListener("pointerup", () => {
-    if (dragging?.kind === "fit" || dragging?.kind === "model") api.touch?.();
+  canvas.addEventListener("pointerup", (event) => {
+    if (dragging?.kind === "marquee") {
+      hideMarquee();
+      if (dragging.active) selectInRect(dragging.cx, dragging.cy, dragging.ex, dragging.ey, dragging.add || event.shiftKey);
+      else if (dragging.garment) {
+        selection = [];
+        modelSelected = true;
+      } else {
+        selection = [];
+        modelSelected = false;
+      }
+      paintFit();
+      draw();
+    } else if (dragging?.kind === "fit" || dragging?.kind === "model") api.touch?.();
     axisLock = null;
     dragging = null;
     if (editing) paintFit();
   }, listen);
   window.addEventListener("keydown", (event) => {
-    if (!editing || !dragging || event.repeat) return;
     if (event.target?.closest?.("input, textarea, select")) return;
     const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "x" || key === "w") && !event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === "x") garmentGhost = !garmentGhost;
+      if (key === "w") wireframe = !wireframe;
+      paintFit();
+      draw();
+      return;
+    }
+    if (!editing || !dragging || event.repeat || event.ctrlKey || event.metaKey) return;
     if (key !== "x" && key !== "y" && key !== "z") return;
     event.preventDefault();
     const next = event.shiftKey ? { x: "yz", y: "xz", z: "xy" }[key] : key;
     axisLock = axisLock === next ? null : next;
     paintFit();
-  }, listen);
+  }, { capture: true, signal: abort.signal });
   fitBar.addEventListener("click", (event) => {
     const button = event.target.closest("[data-fit]");
     if (!button || button.disabled || !session) return;
@@ -771,7 +854,8 @@ export function mountPreview(dock, api) {
   };
 }
 
-function meshFrom(gl, geom, colorImage, symbolImage) {
+function meshFrom(gl, geom, colorImage, symbolImage, cols, rows) {
+  const wire = cols > 1 && rows > 1 ? gridWire(cols, rows) : longWire(geom.idx, geom.pos, 2.2);
   return {
     texture: textureOf(gl, colorImage || solidCanvas(), false),
     symbol: textureOf(gl, symbolImage || solidCanvas("#303030"), true),
@@ -781,7 +865,53 @@ function meshFrom(gl, geom, colorImage, symbolImage) {
     tan: buffer(gl, new Float32Array(geom.tan)),
     uv: buffer(gl, new Float32Array(geom.uv)),
     idx: indexBuffer(gl, new Uint16Array(geom.idx)),
+    wire: wire ? indexBuffer(gl, wire) : null,
+    wireCount: wire ? wire.length : 0,
   };
+}
+
+function gridWire(cols, rows) {
+  const edges = [];
+  const id = (u, v) => v * cols + u;
+  for (let v = 0; v < rows; v++) {
+    for (let u = 0; u < cols - 1; u++) edges.push(id(u, v), id(u + 1, v));
+  }
+  for (let u = 0; u < cols; u++) {
+    for (let v = 0; v < rows - 1; v++) edges.push(id(u, v), id(u, v + 1));
+  }
+  return new Uint16Array(edges);
+}
+
+function longWire(idx, pos, minLength) {
+  const edges = [];
+  const seen = new Set();
+  for (let i = 0; i < idx.length; i += 3) {
+    const tri = [idx[i], idx[i + 1], idx[i + 2]];
+    for (let edge = 0; edge < 3; edge++) {
+      const a = tri[edge];
+      const b = tri[(edge + 1) % 3];
+      if (a > 65535 || b > 65535) return null;
+      const key = a < b ? a * 65536 + b : b * 65536 + a;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const len = Math.hypot(pos[a * 3] - pos[b * 3], pos[a * 3 + 1] - pos[b * 3 + 1], pos[a * 3 + 2] - pos[b * 3 + 2]);
+      if (len < minLength) continue;
+      edges.push(a, b);
+    }
+  }
+  return edges.length ? new Uint16Array(edges) : null;
+}
+
+function paintWire(gl, program, locs, mvp, mesh) {
+  if (!mesh?.wire || !mesh.wireCount) return;
+  gl.useProgram(program);
+  gl.uniformMatrix4fv(locs.mvp, false, mvp);
+  gl.uniform4f(locs.color, 1, 0.82, 0.15, 0.9);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pos);
+  gl.enableVertexAttribArray(locs.pos);
+  gl.vertexAttribPointer(locs.pos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.wire);
+  gl.drawElements(gl.LINES, mesh.wireCount, gl.UNSIGNED_SHORT, 0);
 }
 
 function solidCanvas(fill = "#d7d0c4") {
@@ -881,6 +1011,7 @@ function dropMesh(gl, mesh) {
   gl.deleteBuffer(mesh.tan);
   gl.deleteBuffer(mesh.uv);
   gl.deleteBuffer(mesh.idx);
+  if (mesh.wire) gl.deleteBuffer(mesh.wire);
 }
 
 function buffer(gl, data) {
