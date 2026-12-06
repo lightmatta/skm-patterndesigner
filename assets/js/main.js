@@ -216,6 +216,10 @@ async function openProject(id) {
   state.id = id;
   state.doc = payload.document;
   if (!state.doc.charts || Array.isArray(state.doc.charts)) state.doc.charts = {};
+  if (!Array.isArray(state.doc.library)) state.doc.library = [];
+  state.doc.library.forEach((item) => {
+    if (!item || !item.cells || Array.isArray(item.cells)) item.cells = {};
+  });
   if (!state.doc.settings.highlight) state.doc.settings.highlight = DEFAULT_HIGHLIGHT;
   state.history = [];
   state.future = [];
@@ -281,6 +285,9 @@ function mountLayout(fit) {
 
 function setWorkspace(name) {
   state.workspace = name;
+  if (name === "cable" && !["cross", "rope", "ground", "travel", "place", "select"].includes(state.tool)) {
+    state.tool = "cross";
+  }
   if (name === "layout") {
     mountLayout(true);
     renderRail();

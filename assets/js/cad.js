@@ -333,6 +333,7 @@ export function mountCad(stage, hooks) {
     actions.style.top = `${Math.max(28, Math.min(box.top - host.top - 36, host.height - 48))}px`;
     actions.innerHTML = `
       <button type="button" data-act="stitch">Open stitch editor</button>
+      <button type="button" data-act="cable">Open cable designer</button>
       <button type="button" data-act="colour">Open colourwork</button>
       <button type="button" data-act="mirror">Duplicate / mirror</button>`;
   }
@@ -396,6 +397,7 @@ export function mountCad(stage, hooks) {
     const button = event.target.closest("button");
     if (!button || !latest?.selection) return;
     if (button.dataset.act === "stitch") hooks.onOpen(latest.selection, "stitch");
+    if (button.dataset.act === "cable") hooks.onOpen(latest.selection, "cable");
     if (button.dataset.act === "colour") hooks.onOpen(latest.selection, "colour");
     if (button.dataset.act === "mirror") hooks.onMirror(latest.selection);
   }, listen);

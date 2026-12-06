@@ -26,7 +26,8 @@ Then open the printed URL.
 - In the round, the garment is one yoke piece plus two sleeves. The yoke is a full circle with the neck cut out, and the body continues from that circle. Each sleeve is the round laid flat, and the join is marked on both edges.
 - Size tabs grade from 0–3 months through 14 years, then XS–5XL. Ease presets run from negative ease to oversized. Measurement limits cover that whole range.
 - 3D preview, on every editing view, wraps the stitch and colour chart onto the garment. Drag to rotate, scroll to zoom, and use the middle mouse button to pan. The size controls in the preview switch the graded size.
-- Stitch and colourwork editors can hold a design repeat of any width and height. The tile repeats across the panel, with stitch and row offsets and a scale for each axis. Cells painted on the garment itself stay as overrides.
+- Stitch, colourwork, and cable editors share a repeat library. Each motif is painted once, then placed on the garment. A placement can repeat all over, only left to right, or only top to bottom, and several placements can sit on the same panel.
+- The cable designer draws a cross (2, 3, 4, 6, or 8 stitches, front or back), a rope that repeats that cross down a column, a knit or purl ground, and a travelling twist. Flip lean swaps front and back on the selection.
 - Undo keeps 20 steps. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
 - The studio opens in the light theme: a white ground, grey pieces, and a highlight colour from the project settings.
 - The drafting board pans and zooms. Schematic, stitch-symbol, and knitted-loop views share the same panels. The ease overlay compares body and garment at the bust, waist, upper arm, wrist, and neck.

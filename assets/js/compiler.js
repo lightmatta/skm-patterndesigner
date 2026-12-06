@@ -47,6 +47,60 @@ export function sampleRepeat(rep, row, col) {
   return value;
 }
 
+export function motifCell(motif, placement, row, col) {
+  if (!motif || !(motif.cols > 0) || !(motif.rows > 0) || !placement) return null;
+  const scaleX = Math.max(1, Math.round(Number(placement.scaleX) || 1));
+  const scaleY = Math.max(1, Math.round(Number(placement.scaleY) || 1));
+  const spanX = motif.cols * scaleX;
+  const spanY = motif.rows * scaleY;
+  const originCol = Math.round(Number(placement.originCol) || 0);
+  const originRow = Math.round(Number(placement.originRow) || 0);
+  const axis = placement.axis || "both";
+  let localC;
+  let localR;
+  if (axis === "x") {
+    const dr = row - originRow;
+    if (dr < 0 || dr >= spanY) return null;
+    localR = dr;
+    localC = mod(col - originCol, spanX);
+  } else if (axis === "y") {
+    const dc = col - originCol;
+    if (dc < 0 || dc >= spanX) return null;
+    localC = dc;
+    localR = mod(row - originRow, spanY);
+  } else {
+    localC = mod(col - originCol, spanX);
+    localR = mod(row - originRow, spanY);
+  }
+  const value = motif.cells?.[`${Math.floor(localR / scaleY)},${Math.floor(localC / scaleX)}`];
+  if (value === undefined || value === null || value === "") return null;
+  return value;
+}
+
+function placementsFor(doc, chart, kind) {
+  const library = Array.isArray(doc.library) ? doc.library : [];
+  const buckets = kind === "colours"
+    ? [chart?.motifs?.colours]
+    : [chart?.motifs?.stitches, chart?.motifs?.cables];
+  const list = buckets.flatMap((items) => items || []);
+  return list
+    .map((placement) => ({ placement, motif: library.find((item) => item.id === placement.motifId) }))
+    .filter((item) => item.motif && (kind === "colours" ? item.motif.kind === "colours" : item.motif.kind !== "colours"))
+    .sort((a, b) => (a.placement.at || 0) - (b.placement.at || 0));
+}
+
+export function placedValue(doc, chart, kind, row, col) {
+  const placed = placementsFor(doc, chart || {}, kind);
+  if (placed.length) {
+    for (let i = placed.length - 1; i >= 0; i--) {
+      const value = motifCell(placed[i].motif, placed[i].placement, row, col);
+      if (value !== null) return value;
+    }
+    return null;
+  }
+  return sampleRepeat(chart?.repeats?.[kind], row, col);
+}
+
 function mod(n, m) {
   return ((n % m) + m) % m;
 }
@@ -57,7 +111,7 @@ export function symbolAt(doc, panel, sizeCode, row, col, mask = null) {
   const painted = chart?.stitches?.[`${row},${col}`];
   if (painted) return painted;
   if (!isActive(grid[row], col)) return "ns";
-  const tiled = sampleRepeat(chart?.repeats?.stitches, row, col);
+  const tiled = placedValue(doc, chart, "stitches", row, col);
   if (tiled) return tiled;
   return defaultSymbol(panel, row, col);
 }
@@ -66,7 +120,7 @@ export function colourAt(doc, sizeCode, panelKey, row, col) {
   const chart = doc.charts?.[chartKey(sizeCode, panelKey)];
   const painted = chart?.colours?.[`${row},${col}`];
   if (painted !== undefined && painted !== null && painted !== "") return Number(painted);
-  const tiled = sampleRepeat(chart?.repeats?.colours, row, col);
+  const tiled = placedValue(doc, chart, "colours", row, col);
   if (tiled !== null) return Number(tiled);
   return 0;
 }
@@ -150,6 +204,7 @@ function compilePanel(doc, panel, sizeCode, used) {
 function hasCustom(doc, sizeCode, panelKey) {
   const chart = doc.charts?.[chartKey(sizeCode, panelKey)];
   if (chart?.stitches && Object.keys(chart.stitches).length) return true;
+  if (chart?.motifs?.stitches?.length || chart?.motifs?.cables?.length) return true;
   const cells = chart?.repeats?.stitches?.cells;
   return !!(cells && Object.keys(cells).length);
 }
@@ -220,7 +275,8 @@ export function analyzeFloats(doc, solved) {
     const chart = doc.charts?.[chartKey(solved.sizeCode, key)];
     const hasPaint = chart?.colours && Object.keys(chart.colours).length;
     const hasRepeat = chart?.repeats?.colours?.cells && Object.keys(chart.repeats.colours.cells).length;
-    if (!hasPaint && !hasRepeat) return;
+    const hasMotif = (chart?.motifs?.colours || []).length > 0;
+    if (!hasPaint && !hasRepeat && !hasMotif) return;
     effectiveMask(doc, panel, solved.sizeCode).forEach((spans, row) => {
       const seq = [];
       spans.forEach(([a, b]) => {

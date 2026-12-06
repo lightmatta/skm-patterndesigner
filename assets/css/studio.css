@@ -187,7 +187,12 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.02e
 .repeat-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem 0.6rem; }
 .repeat-fields label { display: grid; gap: 0.15rem; font-size: 0.75rem; color: var(--muted); }
 .repeat-fields input { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 0.3rem 0.4rem; }
-.repeat-canvas { width: 100%; height: 160px; margin: 0.45rem 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: crosshair; touch-action: none; }
+.repeat-canvas { width: 100%; height: 140px; margin: 0.45rem 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: crosshair; touch-action: none; }
+.motif-list { list-style: none; margin: 0.35rem 0 0.8rem; padding: 0; display: grid; gap: 0.35rem; }
+.motif-list button { width: 100%; text-align: left; }
+.motif-list li.placed { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem; align-items: center; }
+.motif-list li.placed span { grid-column: 1 / -1; font-size: 0.82rem; }
+.motif-list select { min-width: 0; }
 .sizebar { overflow-x: auto; }
 @media (max-width: 980px) {
   .badge { display: none; }

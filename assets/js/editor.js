@@ -1,6 +1,6 @@
 import { chartKey } from "./engine.js";
 import { analyzeFloats, effectiveMask, suggestPalettes, symbolAt } from "./compiler.js";
-import { STITCHES, STITCH_GROUPS, SHORTCUTS } from "./stitches.js";
+import { CABLE_FLIP, STITCHES, STITCH_GROUPS, SHORTCUTS, cableCode } from "./stitches.js";
 import { drawEditor } from "./sim.js";
 
 export function mountEditor(stage, rail, api) {
@@ -14,6 +14,11 @@ export function mountEditor(stage, rail, api) {
   let marquee = null;
   let tile = null;
   let symmetry = "none";
+  let cable = { width: 4, front: true, ground: "k", every: 4, travel: "left" };
+  let motifId = null;
+  let placeAxis = "both";
+  let placeScaleX = 1;
+  let placeScaleY = 1;
 
   function state() {
     return api.get();
@@ -83,6 +88,37 @@ export function mountEditor(stage, rail, api) {
 
   function renderRail() {
     const { doc, mode, brush, colourIndex } = state();
+    const scroll = rail.scrollTop;
+    migrateLegacy();
+    if (mode === "cable") {
+      rail.innerHTML = `
+        <div class="rail-head"><h2>Cable designer</h2><p>Cross a cable, run a rope, or place a repeat from the library.</p></div>
+        <div class="tool-row">
+          <button type="button" data-tool="cross" class="${tool() === "cross" ? "on" : ""}">Cross</button>
+          <button type="button" data-tool="rope" class="${tool() === "rope" ? "on" : ""}">Rope</button>
+          <button type="button" data-tool="ground" class="${tool() === "ground" ? "on" : ""}">Ground</button>
+          <button type="button" data-tool="travel" class="${tool() === "travel" ? "on" : ""}">Travel</button>
+          <button type="button" data-tool="place" class="${tool() === "place" ? "on" : ""}">Place repeat</button>
+          <button type="button" data-act="mirror-cables">Flip lean</button>
+        </div>
+        <div class="seg">${[2, 3, 4, 6, 8].map((width) => `<button type="button" data-cable-width="${width}" class="${cable.width === width ? "on" : ""}">${width} st</button>`).join("")}</div>
+        <div class="seg">
+          <button type="button" data-cable-front="1" class="${cable.front ? "on" : ""}">Front</button>
+          <button type="button" data-cable-front="0" class="${!cable.front ? "on" : ""}">Back</button>
+        </div>
+        <div class="seg">
+          <button type="button" data-cable-ground="k" class="${cable.ground === "k" ? "on" : ""}">Knit ground</button>
+          <button type="button" data-cable-ground="p" class="${cable.ground === "p" ? "on" : ""}">Purl ground</button>
+          <button type="button" data-cable-travel="left" class="${cable.travel === "left" ? "on" : ""}">Travel left</button>
+          <button type="button" data-cable-travel="right" class="${cable.travel === "right" ? "on" : ""}">Travel right</button>
+        </div>
+        <label class="field"><span>Cross every n rows</span><input data-cable-every type="number" min="1" max="24" step="1" value="${cable.every}"></label>
+        <p class="hint">${escapeHtml(STITCHES[cableCode(cable.width, cable.front)].name)}. Rope places that cross every ${cable.every} rows down the column. Travel uses a 3-stitch twist.</p>
+        ${libraryHtml()}`;
+      paintRepeatCanvas();
+      rail.scrollTop = scroll;
+      return;
+    }
     if (mode === "colour") {
       const floats = analyzeFloats(doc, api.solved());
       const suggestions = suggestPalettes(doc.yarns[0]?.hex || "#2c3a52");
@@ -99,6 +135,7 @@ export function mountEditor(stage, rail, api) {
           <button type="button" data-tool="paint" class="${tool() === "paint" ? "on" : ""}">Paint</button>
           <button type="button" data-tool="fill" class="${tool() === "fill" ? "on" : ""}">Fill</button>
           <button type="button" data-tool="select" class="${tool() === "select" ? "on" : ""}">Select</button>
+          <button type="button" data-tool="place" class="${tool() === "place" ? "on" : ""}">Place repeat</button>
           <button type="button" data-sym="h">Mirror H</button>
           <button type="button" data-sym="v">Mirror V</button>
         </div>
@@ -106,8 +143,9 @@ export function mountEditor(stage, rail, api) {
         ${suggestions.map((palette) => `<button type="button" class="palette-row" data-palette="${palette.hexes.join(",")}">${palette.hexes.map((hex) => `<i style="background:${hex}"></i>`).join("")}<span>${palette.name}</span></button>`).join("")}
         <h3>Floats</h3>
         <ul class="float-list">${floats.length ? floats.slice(0, 12).map((f) => `<li>${escapeHtml(f.panelName)} row ${f.row}: ${escapeHtml(f.colourName)} floats ${f.gap} sts</li>`).join("") : "<li>No long floats in this view.</li>"}</ul>
-        ${repeatHtml("colours")}`;
+        ${libraryHtml()}`;
       paintRepeatCanvas();
+      rail.scrollTop = scroll;
       return;
     }
     rail.innerHTML = `
@@ -116,6 +154,7 @@ export function mountEditor(stage, rail, api) {
         <button type="button" data-tool="paint" class="${tool() === "paint" ? "on" : ""}">Paint</button>
         <button type="button" data-tool="fill" class="${tool() === "fill" ? "on" : ""}">Fill</button>
         <button type="button" data-tool="select" class="${tool() === "select" ? "on" : ""}">Select</button>
+        <button type="button" data-tool="place" class="${tool() === "place" ? "on" : ""}">Place repeat</button>
         <button type="button" data-sym="h">Mirror H</button>
         <button type="button" data-sym="v">Mirror V</button>
         <button type="button" data-act="tile">Tile</button>
@@ -126,46 +165,109 @@ export function mountEditor(stage, rail, api) {
       </div>
       ${STITCH_GROUPS.map((group) => `<section><h3>${group.name}</h3><div class="stitch-grid">${group.codes.map((code) => `<button type="button" class="stitch-btn ${brush === code ? "on" : ""}" data-stitch="${code}"><b>${escapeHtml(STITCHES[code].abbr)}</b><span>${escapeHtml(STITCHES[code].name)}</span></button>`).join("")}</div></section>`).join("")}
       <p class="hint">${symmetry === "none" ? "Symmetry is off." : `Mirroring ${symmetry}.`} ${tile ? "Tile brush is armed." : "Select stitches and press Tile to copy a one-off stamp."}</p>
-      ${repeatHtml("stitches")}`;
+      ${libraryHtml()}`;
     paintRepeatCanvas();
+    rail.scrollTop = scroll;
   }
 
-  function repeatKind() {
-    return state().mode === "colour" ? "colours" : "stitches";
+  function libraryKind() {
+    const mode = state().mode;
+    if (mode === "colour") return "colours";
+    if (mode === "cable") return "cables";
+    return "stitches";
   }
 
-  function repeatOf(kind, create) {
+  function placementKey() {
+    return libraryKind() === "colours" ? "colours" : libraryKind() === "cables" ? "cables" : "stitches";
+  }
+
+  function library() {
+    const doc = state().doc;
+    if (!Array.isArray(doc.library)) doc.library = [];
+    return doc.library;
+  }
+
+  function motifs() {
+    const kind = libraryKind();
+    return library().filter((item) => item.kind === kind);
+  }
+
+  function selectedMotif() {
+    return motifs().find((item) => item.id === motifId) || null;
+  }
+
+  function placements() {
     const bucket = chart();
-    bucket.repeats = bucket.repeats || {};
-    if (!bucket.repeats[kind] && create) {
-      bucket.repeats[kind] = { cols: 4, rows: 4, scaleX: 1, scaleY: 1, offsetCol: 0, offsetRow: 0, cells: {} };
-    }
-    return bucket.repeats[kind] || null;
+    const key = placementKey();
+    return bucket.motifs?.[key] || [];
   }
 
-  function repeatHtml(kind) {
-    const rep = repeatOf(kind, false);
-    if (!rep) {
-      return `<h3>Design repeat</h3><p class="hint">A repeat tile is painted once and fills this panel. Hand-painted cells stay as overrides.</p><button type="button" data-act="repeat-on">Create repeat</button>`;
-    }
-    return `<h3>Design repeat</h3>
-      <div class="repeat-fields">
-        <label>Wide<input data-repeat="cols" type="number" min="1" max="80" step="1" value="${rep.cols}"></label>
-        <label>High<input data-repeat="rows" type="number" min="1" max="80" step="1" value="${rep.rows}"></label>
-        <label>Offset sts<input data-repeat="offsetCol" type="number" min="-240" max="240" step="1" value="${rep.offsetCol || 0}"></label>
-        <label>Offset rows<input data-repeat="offsetRow" type="number" min="-240" max="240" step="1" value="${rep.offsetRow || 0}"></label>
-        <label>Scale wide<input data-repeat="scaleX" type="number" min="1" max="24" step="1" value="${rep.scaleX || 1}"></label>
-        <label>Scale high<input data-repeat="scaleY" type="number" min="1" max="24" step="1" value="${rep.scaleY || 1}"></label>
-      </div>
-      <canvas class="repeat-canvas" width="280" height="160"></canvas>
-      <p class="hint">Paint the tile. It repeats across the chart at the offset and scale above.</p>
-      <button type="button" data-act="clear-overrides">Clear hand edits</button>
-      <button type="button" data-act="repeat-off">Remove repeat</button>`;
+  function migrateLegacy() {
+    const bucket = chart();
+    ["stitches", "colours"].forEach((kind) => {
+      const legacy = bucket.repeats?.[kind];
+      if (!legacy?.cols || !legacy?.rows) return;
+      const id = `legacy-${kind}-${state().solved.sizeCode}-${state().panelKey}`;
+      if (!library().some((item) => item.id === id)) {
+        library().push({
+          id,
+          name: kind === "colours" ? "Colour repeat" : "Stitch repeat",
+          kind,
+          cols: legacy.cols,
+          rows: legacy.rows,
+          cells: { ...(legacy.cells || {}) },
+        });
+      }
+      bucket.motifs = bucket.motifs || {};
+      bucket.motifs[kind] = bucket.motifs[kind] || [];
+      if (!bucket.motifs[kind].some((item) => item.motifId === id)) {
+        bucket.motifs[kind].push({
+          id: `place-${id}`,
+          motifId: id,
+          axis: "both",
+          originCol: legacy.offsetCol || 0,
+          originRow: legacy.offsetRow || 0,
+          scaleX: legacy.scaleX || 1,
+          scaleY: legacy.scaleY || 1,
+          at: 1,
+        });
+      }
+      delete bucket.repeats[kind];
+    });
+  }
+
+  function libraryHtml() {
+    const list = motifs();
+    const motif = selectedMotif();
+    const axisName = { both: "All over", x: "Left to right", y: "Top to bottom" };
+    const placed = placements().map((item) => {
+      const source = library().find((motifItem) => motifItem.id === item.motifId);
+      return { ...item, name: source?.name || "Repeat" };
+    });
+    return `<h3>Repeat library</h3>
+      <p class="hint">Design motifs here, then place any of them on the garment. Each placement has its own direction.</p>
+      <button type="button" data-act="new-motif">New repeat</button>
+      <ul class="motif-list">${list.length ? list.map((item) => `<li><button type="button" data-motif="${item.id}" class="${item.id === motifId ? "on" : ""}">${escapeHtml(item.name)} · ${item.cols}×${item.rows}</button></li>`).join("") : "<li>No repeats yet.</li>"}</ul>
+      ${motif ? `<label class="field"><span>Name</span><input data-motif-name value="${escapeHtml(motif.name)}"></label>
+        <div class="repeat-fields">
+          <label>Wide<input data-motif-field="cols" type="number" min="1" max="48" step="1" value="${motif.cols}"></label>
+          <label>High<input data-motif-field="rows" type="number" min="1" max="48" step="1" value="${motif.rows}"></label>
+          <label>Scale wide<input data-place-scale="x" type="number" min="1" max="12" step="1" value="${placeScaleX}"></label>
+          <label>Scale high<input data-place-scale="y" type="number" min="1" max="12" step="1" value="${placeScaleY}"></label>
+        </div>
+        <canvas class="repeat-canvas" width="280" height="140"></canvas>
+        <p class="hint">Paint this tile with the current ${libraryKind() === "colours" ? "colour" : "stitch"}. Choose how the next placement repeats.</p>
+        <div class="seg">
+          ${[["both", "All over"], ["x", "Left to right"], ["y", "Top to bottom"]].map(([id, label]) => `<button type="button" data-axis="${id}" class="${placeAxis === id ? "on" : ""}">${label}</button>`).join("")}
+        </div>` : ""}
+      <h3>On this panel</h3>
+      <ul class="motif-list">${placed.length ? placed.map((item) => `<li class="placed"><span>${escapeHtml(item.name)} · ${axisName[item.axis] || "All over"}</span><select data-placement-axis="${item.id}">${[["both", "All over"], ["x", "Left to right"], ["y", "Top to bottom"]].map(([id, label]) => `<option value="${id}" ${item.axis === id ? "selected" : ""}>${label}</option>`).join("")}</select><button type="button" data-remove-place="${item.id}">Remove</button></li>`).join("") : "<li>Nothing placed yet. Choose Place repeat, then click the chart.</li>"}</ul>
+      <button type="button" data-act="clear-overrides">Clear hand edits</button>`;
   }
 
   function paintRepeatCanvas() {
     const canvas = rail.querySelector(".repeat-canvas");
-    const rep = repeatOf(repeatKind(), false);
+    const rep = selectedMotif();
     if (!canvas || !rep) return;
     const box = canvas.getBoundingClientRect();
     canvas.width = Math.max(40, Math.floor(box.width || 280));
@@ -205,7 +307,7 @@ export function mountEditor(stage, rail, api) {
 
   function repeatCell(event) {
     const canvas = event.target;
-    const rep = repeatOf(repeatKind(), false);
+    const rep = selectedMotif();
     if (!rep) return null;
     const rect = canvas.getBoundingClientRect();
     const cell = Math.min(rect.width / rep.cols, rect.height / rep.rows);
@@ -253,9 +355,90 @@ export function mountEditor(stage, rail, api) {
     return { row, col };
   }
 
+  function motifBrush() {
+    const { mode, brush, colourIndex } = state();
+    if (mode === "colour") return colourIndex;
+    if (mode === "cable" && tool() === "ground") return cable.ground;
+    if (mode === "cable") return cableCode(cable.width, cable.front);
+    return brush;
+  }
+
+  function paintMotifCell(rep, row, col) {
+    if (!rep.cells || Array.isArray(rep.cells)) rep.cells = {};
+    const value = motifBrush();
+    if (state().mode === "colour" || !STITCHES[value]?.span) {
+      rep.cells[`${row},${col}`] = value;
+      return;
+    }
+    const span = STITCHES[value].span || 1;
+    rep.cells[`${row},${col}`] = value;
+    for (let i = 1; i < span && col + i < rep.cols; i++) rep.cells[`${row},${col + i}`] = "cont";
+  }
+
+  function placeMotif(row, col) {
+    const motif = selectedMotif();
+    if (!motif) return;
+    const bucket = chart();
+    const key = placementKey();
+    bucket.motifs = bucket.motifs || {};
+    bucket.motifs[key] = bucket.motifs[key] || [];
+    bucket.motifs[key].push({
+      id: `p${Date.now().toString(36)}${bucket.motifs[key].length}`,
+      motifId: motif.id,
+      axis: placeAxis,
+      originCol: col,
+      originRow: row,
+      scaleX: placeScaleX,
+      scaleY: placeScaleY,
+      at: Date.now(),
+    });
+  }
+
+  function paintCross(row, col) {
+    paintCell(row, col, cableCode(cable.width, cable.front), "stitches");
+  }
+
+  function paintRope(row, col) {
+    const code = cableCode(cable.width, cable.front);
+    const span = STITCHES[code].span || cable.width;
+    const rows = mask().length;
+    for (let r = 0; r < rows; r++) {
+      const onCross = Math.abs(r - row) % Math.max(1, cable.every) === 0;
+      if (onCross) paintCell(r, col, code, "stitches");
+      else {
+        for (let i = 0; i < span; i++) paintCell(r, col + i, cable.ground, "stitches");
+      }
+    }
+  }
+
+  function paintTravel(row, col) {
+    const code = cable.travel === "left" ? "T3F" : "T3B";
+    paintCell(row, Math.max(0, cable.travel === "left" ? col - 1 : col), code, "stitches");
+  }
+
   function applyAt(row, col, shift) {
     const { mode, brush, colourIndex } = state();
     if (row < 0 || col < 0 || row >= mask().length) return;
+    if (tool() === "place") {
+      placeMotif(row, col);
+      return;
+    }
+    if (mode === "cable" && tool() === "cross") {
+      paintCross(row, col);
+      return;
+    }
+    if (mode === "cable" && tool() === "rope") {
+      paintRope(row, col);
+      return;
+    }
+    if (mode === "cable" && tool() === "ground") {
+      paintCell(row, col, cable.ground, "stitches");
+      return;
+    }
+    if (mode === "cable" && tool() === "travel") {
+      paintTravel(row, col);
+      return;
+    }
     if (tool() === "fill") {
       flood(row, col);
       return;
@@ -325,6 +508,7 @@ export function mountEditor(stage, rail, api) {
     painting = "draw";
     applyAt(pos.row, pos.col, event.metaKey || event.ctrlKey);
     api.commit();
+    if (tool() === "place") renderRail();
     draw();
   });
   canvas.addEventListener("pointermove", (event) => {
@@ -340,7 +524,7 @@ export function mountEditor(stage, rail, api) {
       draw();
       return;
     }
-    if (painting === "draw" && tool() === "paint") {
+    if (painting === "draw" && (tool() === "paint" || tool() === "ground")) {
       const pos = cellFromEvent(event);
       applyAt(pos.row, pos.col, false);
       api.commit();
@@ -377,8 +561,7 @@ export function mountEditor(stage, rail, api) {
     api.beginChange();
     const hit = repeatCell(event);
     if (!hit) return;
-    const { mode, brush, colourIndex } = state();
-    hit.rep.cells[`${hit.row},${hit.col}`] = mode === "colour" ? colourIndex : brush;
+    paintMotifCell(hit.rep, hit.row, hit.col);
     api.commit();
     paintRepeatCanvas();
     draw();
@@ -387,21 +570,42 @@ export function mountEditor(stage, rail, api) {
     if (!repeatPainting || !event.target.classList.contains("repeat-canvas")) return;
     const hit = repeatCell(event);
     if (!hit) return;
-    const { mode, brush, colourIndex } = state();
-    hit.rep.cells[`${hit.row},${hit.col}`] = mode === "colour" ? colourIndex : brush;
+    paintMotifCell(hit.rep, hit.row, hit.col);
     api.commit();
     paintRepeatCanvas();
     draw();
   }, listen);
   window.addEventListener("pointerup", () => { repeatPainting = false; }, listen);
   rail.addEventListener("change", (event) => {
-    const field = event.target.dataset?.repeat;
-    if (!field) return;
+    const motifField = event.target.dataset?.motifField;
+    const placeScale = event.target.dataset?.placeScale;
+    const placementAxis = event.target.dataset?.placementAxis;
+    const every = event.target.dataset && "cableEvery" in event.target.dataset;
+    if (!motifField && !placeScale && !placementAxis && !every && event.target.dataset?.motifName === undefined) return;
+    if (every) {
+      cable.every = Math.max(1, Math.min(24, Math.round(Number(event.target.value) || 1)));
+      renderRail();
+      return;
+    }
+    if (placeScale) {
+      const value = Math.max(1, Math.min(12, Math.round(Number(event.target.value) || 1)));
+      if (placeScale === "x") placeScaleX = value;
+      else placeScaleY = value;
+      return;
+    }
     api.beginChange();
-    const rep = repeatOf(repeatKind(), true);
-    const limits = { cols: [1, 80], rows: [1, 80], scaleX: [1, 24], scaleY: [1, 24], offsetCol: [-240, 240], offsetRow: [-240, 240] };
-    const [lo, hi] = limits[field];
-    rep[field] = Math.max(lo, Math.min(hi, Math.round(Number(event.target.value) || 0)));
+    if (event.target.dataset?.motifName !== undefined) {
+      const motif = selectedMotif();
+      if (motif) motif.name = event.target.value.slice(0, 40) || "Repeat";
+    }
+    if (motifField) {
+      const motif = selectedMotif();
+      if (motif) motif[motifField] = Math.max(1, Math.min(48, Math.round(Number(event.target.value) || 1)));
+    }
+    if (placementAxis) {
+      const found = placements().find((item) => item.id === placementAxis);
+      if (found) found.axis = event.target.value;
+    }
     api.commit();
     renderRail();
     draw();
@@ -415,6 +619,28 @@ export function mountEditor(stage, rail, api) {
     const sym = event.target.closest("[data-sym]");
     const act = event.target.closest("[data-act]");
     const palette = event.target.closest("[data-palette]");
+    const motifBtn = event.target.closest("[data-motif]");
+    const axisBtn = event.target.closest("[data-axis]");
+    const widthBtn = event.target.closest("[data-cable-width]");
+    const frontBtn = event.target.closest("[data-cable-front]");
+    const groundBtn = event.target.closest("[data-cable-ground]");
+    const travelBtn = event.target.closest("[data-cable-travel]");
+    const removePlace = event.target.closest("[data-remove-place]");
+    if (motifBtn) {
+      motifId = motifBtn.dataset.motif;
+      api.setTool("place");
+    }
+    if (axisBtn) placeAxis = axisBtn.dataset.axis;
+    if (widthBtn) cable.width = Number(widthBtn.dataset.cableWidth);
+    if (frontBtn) cable.front = frontBtn.dataset.cableFront === "1";
+    if (groundBtn) cable.ground = groundBtn.dataset.cableGround;
+    if (travelBtn) cable.travel = travelBtn.dataset.cableTravel;
+    if (removePlace) {
+      api.beginChange();
+      const key = placementKey();
+      chart().motifs[key] = (chart().motifs[key] || []).filter((item) => item.id !== removePlace.dataset.removePlace);
+      api.commit();
+    }
     if (stitch) {
       api.setBrush(stitch.dataset.stitch);
       if (selection.size) {
@@ -481,14 +707,45 @@ export function mountEditor(stage, rail, api) {
       bucket.stitches = shiftMap(bucket.stitches, (r, c) => c > col, 0, -1);
       bucket.colours = shiftMap(bucket.colours, (r, c) => c > col, 0, -1);
     }
-    if (act === "repeat-on") repeatOf(repeatKind(), true);
-    if (act === "repeat-off") {
-      const bucket = chart();
-      if (bucket.repeats) delete bucket.repeats[repeatKind()];
+    if (act === "new-motif") {
+      const kind = libraryKind();
+      const code = cableCode(cable.width, cable.front);
+      const span = STITCHES[code]?.span || 1;
+      const motif = {
+        id: `m${Date.now().toString(36)}${library().length}`,
+        name: kind === "cables" ? "Cable repeat" : kind === "colours" ? "Colour repeat" : "Stitch repeat",
+        kind,
+        cols: kind === "cables" ? Math.max(span, cable.width) : 4,
+        rows: kind === "cables" ? Math.max(2, cable.every) : 4,
+        cells: {},
+      };
+      if (kind === "cables") {
+        motif.cells["0,0"] = code;
+        for (let i = 1; i < span && i < motif.cols; i++) motif.cells[`0,${i}`] = "cont";
+        for (let row = 1; row < motif.rows; row++) {
+          for (let col = 0; col < motif.cols; col++) motif.cells[`${row},${col}`] = cable.ground;
+        }
+      }
+      library().push(motif);
+      motifId = motif.id;
+      api.setTool("place");
+    }
+    if (act === "mirror-cables") {
+      const keys = selection.size ? [...selection] : Object.keys(bucket.stitches || {});
+      keys.forEach((key) => {
+        const value = bucket.stitches?.[key];
+        if (CABLE_FLIP[value]) bucket.stitches[key] = CABLE_FLIP[value];
+      });
+      const motif = selectedMotif();
+      if (motif && !selection.size) {
+        Object.keys(motif.cells).forEach((key) => {
+          if (CABLE_FLIP[motif.cells[key]]) motif.cells[key] = CABLE_FLIP[motif.cells[key]];
+        });
+        cable.front = !cable.front;
+      }
     }
     if (act === "clear-overrides") {
-      const bucket = chart();
-      if (repeatKind() === "colours") bucket.colours = {};
+      if (placementKey() === "colours") bucket.colours = {};
       else bucket.stitches = {};
     }
     if (act === "tile" && selection.size) {

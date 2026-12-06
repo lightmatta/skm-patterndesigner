@@ -1,5 +1,5 @@
 import { colourAt, effectiveMask, symbolAt } from "./compiler.js";
-import { drawStitch } from "./stitches.js";
+import { STITCHES, drawCableSpan, drawStitch } from "./stitches.js";
 
 export function paintTexture(doc, panel, sizeCode, mode, cellOverride) {
   const mask = effectiveMask(doc, panel, sizeCode);
@@ -102,7 +102,7 @@ export function drawEditor(ctx, view) {
         if (mode === "colour") {
           ctx.fillStyle = yarn?.hex || "#c8c2b6";
           ctx.fillRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
-          if (symbol !== "k") drawStitch(ctx, symbol, x, y, cell, "rgba(20,16,12,0.75)");
+          if (symbol !== "k") drawSymbol(ctx, symbol, x, y, cell, "rgba(20,16,12,0.75)");
         } else if (mode === "loops") {
           drawLoop(ctx, x, y, cell, symbol, yarn || { hex: "#ddd", texture: "solid" }, row, col);
         } else {
@@ -110,7 +110,7 @@ export function drawEditor(ctx, view) {
           ctx.fillRect(x, y, cell, cell);
           ctx.strokeStyle = "rgba(120,110,96,0.28)";
           ctx.strokeRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
-          drawStitch(ctx, symbol, x, y, cell, ink);
+          drawSymbol(ctx, symbol, x, y, cell, ink);
         }
         if (selection?.has(key)) {
           ctx.strokeStyle = "#e08a45";
@@ -160,6 +160,12 @@ function rowNet(doc, panel, sizeCode, row, mask) {
     }
   });
   return net;
+}
+
+function drawSymbol(ctx, symbol, x, y, cell, color) {
+  const span = STITCHES[symbol]?.span || 1;
+  if (span > 1) drawCableSpan(ctx, x, y, cell * span, cell, symbol, color);
+  else drawStitch(ctx, symbol, x, y, cell, color);
 }
 
 function drawGarmentStitch(ctx, x, y, w, h, symbol, yarn, row, col) {

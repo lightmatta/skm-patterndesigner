@@ -18,10 +18,14 @@ export const STITCHES = {
   p2tog: { name: "Purl 2 together", abbr: "p2tog", delta: -1, cat: "decrease", ws: "k2tog" },
   ssp: { name: "Slip, slip, purl", abbr: "ssp", delta: -1, cat: "decrease", ws: "ssk" },
   s2kp2: { name: "Centred double decrease", abbr: "s2kp2", delta: -2, cat: "decrease", ws: "s2kp2" },
+  C2F: { name: "Cable 2 front", abbr: "C2F", delta: 0, cat: "cable", span: 2, ws: "C2F" },
+  C2B: { name: "Cable 2 back", abbr: "C2B", delta: 0, cat: "cable", span: 2, ws: "C2B" },
   C4F: { name: "Cable 4 front", abbr: "C4F", delta: 0, cat: "cable", span: 4, ws: "C4F" },
   C4B: { name: "Cable 4 back", abbr: "C4B", delta: 0, cat: "cable", span: 4, ws: "C4B" },
   C6F: { name: "Cable 6 front", abbr: "C6F", delta: 0, cat: "cable", span: 6, ws: "C6F" },
   C6B: { name: "Cable 6 back", abbr: "C6B", delta: 0, cat: "cable", span: 6, ws: "C6B" },
+  C8F: { name: "Cable 8 front", abbr: "C8F", delta: 0, cat: "cable", span: 8, ws: "C8F" },
+  C8B: { name: "Cable 8 back", abbr: "C8B", delta: 0, cat: "cable", span: 8, ws: "C8B" },
   T3F: { name: "Twist 3 front", abbr: "T3F", delta: 0, cat: "cable", span: 3, ws: "T3F" },
   T3B: { name: "Twist 3 back", abbr: "T3B", delta: 0, cat: "cable", span: 3, ws: "T3B" },
   ktbl: { name: "Knit through back loop", abbr: "ktbl", delta: 0, cat: "twist", ws: "ptbl" },
@@ -38,7 +42,7 @@ export const STITCH_GROUPS = [
   { id: "basic", name: "Basic", codes: ["k", "p", "sl1wyif", "sl1wyib", "ktbl", "ptbl"] },
   { id: "increase", name: "Increases", codes: ["yo", "yo-p", "m1L", "m1R", "kfb", "pfb", "LLI", "RLI", "co"] },
   { id: "decrease", name: "Decreases", codes: ["k2tog", "ssk", "p2tog", "ssp", "s2kp2", "bo"] },
-  { id: "cable", name: "Cables", codes: ["C4F", "C4B", "C6F", "C6B", "T3F", "T3B"] },
+  { id: "cable", name: "Cables", codes: ["C2F", "C2B", "C4F", "C4B", "C6F", "C6B", "C8F", "C8B", "T3F", "T3B"] },
   { id: "short", name: "Short rows", codes: ["gsr", "wt"] },
   { id: "edge", name: "Mask", codes: ["ns"] },
 ];
@@ -64,6 +68,38 @@ export function deltaOf(code) {
 
 export function flipForWS(code) {
   return STITCHES[code]?.ws || code;
+}
+
+export function cableCode(width, front) {
+  const table = { 2: ["C2B", "C2F"], 3: ["T3B", "T3F"], 4: ["C4B", "C4F"], 6: ["C6B", "C6F"], 8: ["C8B", "C8F"] };
+  const pair = table[width] || table[4];
+  return front ? pair[1] : pair[0];
+}
+
+export const CABLE_FLIP = {
+  C2F: "C2B", C2B: "C2F", C4F: "C4B", C4B: "C4F", C6F: "C6B", C6B: "C6F", C8F: "C8B", C8B: "C8F", T3F: "T3B", T3B: "T3F",
+};
+
+export function drawCableSpan(ctx, x, y, w, h, code, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = color || "#1c1a16";
+  ctx.fillStyle = color || "#1c1a16";
+  ctx.lineWidth = Math.max(1.25, Math.min(w, h) * 0.08);
+  ctx.lineCap = "round";
+  const back = String(code).endsWith("B");
+  ctx.beginPath();
+  ctx.moveTo(w * 0.16, h * 0.84);
+  ctx.bezierCurveTo(w * 0.16, h * 0.42, w * 0.84, h * 0.58, w * 0.84, h * 0.16);
+  ctx.moveTo(w * 0.84, h * 0.84);
+  ctx.bezierCurveTo(w * 0.84, h * 0.48, w * 0.16, h * 0.52, w * 0.16, h * 0.16);
+  ctx.stroke();
+  if (back) {
+    ctx.beginPath();
+    ctx.arc(w * 0.84, h * 0.16, Math.max(1.5, h * 0.12), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 export function drawStitch(ctx, code, x, y, s, color) {

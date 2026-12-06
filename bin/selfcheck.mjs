@@ -136,6 +136,46 @@ check(colourAt(motif, "M", "front", 0, 0) === 1 && colourAt(motif, "M", "front",
 motif.charts["M::front"].stitches["3,1"] = "yo";
 check(symbolAt(motif, motifSolved.panels.front, "M", 3, 1) === "yo", "hand edit overrides the repeat");
 
+const banded = defaultDocument({ sizes: ["M"], activeSize: "M", settings: { ribbingCm: 0 } });
+banded.library = [
+  { id: "a", name: "Moss", kind: "stitches", cols: 2, rows: 1, cells: { "0,0": "p", "0,1": "k" } },
+  { id: "b", name: "Reverse", kind: "stitches", cols: 2, rows: 1, cells: { "0,0": "k", "0,1": "p" } },
+  { id: "c", name: "Twist", kind: "cables", cols: 2, rows: 1, cells: { "0,0": "C2F", "0,1": "cont" } },
+  { id: "d", name: "Column", kind: "stitches", cols: 1, rows: 2, cells: { "0,0": "p", "1,0": "k" } },
+];
+banded.charts["M::front"] = {
+  stitches: {},
+  colours: {},
+  motifs: {
+    stitches: [
+      { id: "p1", motifId: "a", axis: "x", originCol: 0, originRow: 4, scaleX: 1, scaleY: 1, at: 1 },
+      { id: "p2", motifId: "b", axis: "x", originCol: 0, originRow: 8, scaleX: 1, scaleY: 1, at: 2 },
+      { id: "p4", motifId: "d", axis: "y", originCol: 6, originRow: 0, scaleX: 1, scaleY: 1, at: 4 },
+    ],
+    cables: [
+      { id: "p3", motifId: "c", axis: "x", originCol: 1, originRow: 12, scaleX: 1, scaleY: 1, at: 3 },
+    ],
+  },
+};
+const bandedSolved = solveProject(banded);
+const bandPanel = bandedSolved.panels.front;
+check(symbolAt(banded, bandPanel, "M", 4, 0) === "p" && symbolAt(banded, bandPanel, "M", 4, 2) === "p", "left-to-right repeat tiles across its row");
+check(symbolAt(banded, bandPanel, "M", 5, 0) === "k", "left-to-right repeat stays on its rows");
+check(symbolAt(banded, bandPanel, "M", 8, 1) === "p" && symbolAt(banded, bandPanel, "M", 9, 1) === "k", "a second left-to-right repeat is independent");
+check(symbolAt(banded, bandPanel, "M", 12, 1) === "C2F" && symbolAt(banded, bandPanel, "M", 12, 2) === "cont", "cable repeat paints on its band");
+check(symbolAt(banded, bandPanel, "M", 13, 1) === "k", "cable left-to-right band does not fill the rows below");
+check(symbolAt(banded, bandPanel, "M", 1, 6) === "k" && symbolAt(banded, bandPanel, "M", 2, 6) === "p", "top-to-bottom repeat tiles down its column");
+check(symbolAt(banded, bandPanel, "M", 2, 7) === "k", "top-to-bottom repeat stays in its columns");
+const allover = defaultDocument({ sizes: ["M"], activeSize: "M", settings: { ribbingCm: 0 } });
+allover.library = [{ id: "all", name: "All over", kind: "stitches", cols: 2, rows: 2, cells: { "0,0": "p", "0,1": "k", "1,0": "k", "1,1": "p" } }];
+allover.charts["M::front"] = {
+  stitches: {},
+  colours: {},
+  motifs: { stitches: [{ id: "pa", motifId: "all", axis: "both", originCol: 0, originRow: 0, scaleX: 1, scaleY: 1, at: 1 }] },
+};
+const alloverSolved = solveProject(allover);
+check(symbolAt(allover, alloverSolved.panels.front, "M", 5, 3) === "p", "all-over repeat tiles both ways");
+
 const repeat = findRepeat(["k", "k", "p", "p", "k", "k", "p", "p", "k", "k", "p", "p"]);
 check(repeat && repeat.chunk.join() === "k,k,p,p" && repeat.reps === 3, "repeat finder");
 check(speakRow(["k", "k", "p", "p", "k", "k", "p", "p"]).includes("* k2, p2"), `speak ${speakRow(["k", "k", "p", "p", "k", "k", "p", "p"])}`);
