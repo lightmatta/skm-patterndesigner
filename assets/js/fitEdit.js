@@ -42,7 +42,7 @@ export function createFit(parts) {
       });
     });
   });
-  return { handles, links: [], bake: null };
+  return { handles, links: [], translation: [0, 0, 0], bake: null };
 }
 
 export function ensureFit(doc, sizeCode, parts) {
@@ -50,6 +50,7 @@ export function ensureFit(doc, sizeCode, parts) {
   const current = doc.fits[sizeCode];
   if (current && Array.isArray(current.handles) && current.handles.length) {
     current.links = Array.isArray(current.links) ? current.links : [];
+    if (!Array.isArray(current.translation) || current.translation.length !== 3) current.translation = [0, 0, 0];
     return current;
   }
   const fit = createFit(parts);
@@ -58,7 +59,43 @@ export function ensureFit(doc, sizeCode, parts) {
 }
 
 export function cloneControls(fit) {
-  return JSON.parse(JSON.stringify({ handles: fit.handles, links: fit.links }));
+  return JSON.parse(JSON.stringify({
+    handles: fit.handles,
+    links: fit.links,
+    translation: fit.translation || [0, 0, 0],
+  }));
+}
+
+export function constrainDelta(delta, axis) {
+  if (axis === "x") return [delta[0], 0, 0];
+  if (axis === "y") return [0, delta[1], 0];
+  if (axis === "z") return [0, 0, delta[2]];
+  if (axis === "yz") return [0, delta[1], delta[2]];
+  if (axis === "xz") return [delta[0], 0, delta[2]];
+  if (axis === "xy") return [delta[0], delta[1], 0];
+  return delta.slice();
+}
+
+export function translateModel(fit, delta, axis) {
+  if (!Array.isArray(fit.translation)) fit.translation = [0, 0, 0];
+  const move = constrainDelta(delta, axis);
+  fit.translation = [
+    fit.translation[0] + move[0],
+    fit.translation[1] + move[1],
+    fit.translation[2] + move[2],
+  ];
+  return fit.translation;
+}
+
+export function resetFit(fit) {
+  fit.handles.forEach((handle) => {
+    handle.offset = [0, 0, 0];
+    handle.lifted = false;
+  });
+  fit.links = [];
+  fit.translation = [0, 0, 0];
+  fit.bake = null;
+  return fit;
 }
 
 export function restPoint(part, handle) {
@@ -241,7 +278,7 @@ function alignSeam(fit, parts, surface, link) {
   void surface;
 }
 
-export function dragHandles(fit, parts, surface, selectedIds, delta) {
+export function dragHandles(fit, parts, surface, selectedIds, delta, axis) {
   const selected = new Set(selectedIds);
   const seams = new Set(fit.handles.filter((handle) => selected.has(handle.id)).map((handle) => `${handle.part}:${handle.seam}`));
   fit.handles.forEach((handle) => {
@@ -258,8 +295,9 @@ export function dragHandles(fit, parts, surface, selectedIds, delta) {
     const part = parts.find((item) => item.id === handle.part);
     if (!part) return;
     const rest = restPoint(part, handle);
-    let next = add(add(rest, handle.offset), mul(delta, scale));
-    if (!handle.lifted) next = slidePoint(surface, handle, next);
+    const move = constrainDelta(delta, axis);
+    let next = add(add(rest, handle.offset), mul(move, scale));
+    if (!handle.lifted && !axis) next = slidePoint(surface, handle, next);
     handle.offset = sub(next, rest);
   });
   settleLinks(fit, parts, surface, false);
@@ -311,7 +349,7 @@ function skinGrid(pos, cols, rows) {
   return { nor, tan };
 }
 
-export function applyFit(parts, handles, surface) {
+export function applyFit(parts, handles, surface, translation = [0, 0, 0]) {
   const posed = [];
   parts.forEach((part) => {
     const count = part.cols * part.rows;
@@ -379,6 +417,11 @@ export function applyFit(parts, handles, surface) {
       pos[b] = pos[a];
       pos[b + 1] = pos[a + 1];
       pos[b + 2] = pos[a + 2];
+    }
+    for (let i = 0; i < pos.length; i += 3) {
+      pos[i] += translation[0] || 0;
+      pos[i + 1] += translation[1] || 0;
+      pos[i + 2] += translation[2] || 0;
     }
     const skinned = skinGrid(pos, part.cols, part.rows);
     posed.push({ id: part.id, pos, nor: skinned.nor, tan: skinned.tan });

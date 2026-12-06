@@ -9,12 +9,14 @@ import {
   dragHandles,
   ensureFit,
   relaxStep,
+  resetFit,
   restPoint,
   restTargets,
   setLifted,
   slidePoint,
   snapPoints,
   snapSeams,
+  translateModel,
 } from "./fitEdit.js";
 
 /**
@@ -28,12 +30,14 @@ export function mountPreview(dock, api) {
   const hud = dock.querySelector(".preview-hud");
   const fitBar = dock.querySelector(".preview-fit");
   const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
-  const camera = { yaw: 0.55, pitch: 0.22, distance: 120, fov: 0.72, panX: 0, panY: 0, fitted: false, key: "" };
+  const camera = { yaw: 0.55, pitch: 0.22, distance: 120, fov: 0.72, panX: 0, panY: 0, panZ: 0, pivot: [0, 0, 0], fitted: false, key: "" };
   let dragging = null;
   let buffers = null;
   let session = null;
   let editing = false;
   let selection = [];
+  let modelSelected = false;
+  let axisLock = null;
   let relaxFrame = 0;
   let lastMvp = null;
   const abort = new AbortController();
@@ -161,13 +165,15 @@ export function mountPreview(dock, api) {
           cols: part.cols,
           rows: part.rows,
           rest: rest.get(part.id),
+          idx: part.geom.idx,
         })),
       };
       session.targets = restTargets(session.parts, session.surface);
       const { doc: live, solved: liveSolved } = api.get();
       if (editing) ensureFit(live, liveSolved.sizeCode, session.parts);
       const controls = controlsForPreview(liveFit(), editing);
-      if (controls) syncGarment(controls.handles);
+      if (controls) syncGarment(controls.handles, controls.translation);
+      else if (editing) syncGarment([], [0, 0, 0]);
     }
     selection = selection.filter((id) => liveFit()?.handles?.some((handle) => handle.id === id));
     if (camera.source !== model.source) {
@@ -178,8 +184,20 @@ export function mountPreview(dock, api) {
     if (camera.size !== solved.sizeCode) {
       camera.panX = 0;
       camera.panY = 0;
+      camera.panZ = 0;
+      camera.pivot = [0, 0, 0];
       camera.size = solved.sizeCode;
     }
+    camera.home = {
+      yaw: 0.55,
+      pitch: 0.22,
+      distance: camera.distance,
+      fov: 0.72,
+      panX: 0,
+      panY: 0,
+      panZ: 0,
+      pivot: [0, 0, 0],
+    };
     paintHud(doc);
     paintFit();
     draw();
@@ -191,9 +209,9 @@ export function mountPreview(dock, api) {
     return doc.fits[solved.sizeCode] || null;
   }
 
-  function syncGarment(handles) {
+  function syncGarment(handles, translation = [0, 0, 0]) {
     if (!session || !buffers) return;
-    const posed = applyFit(session.parts, handles, session.surface);
+    const posed = applyFit(session.parts, handles, session.surface, translation);
     posed.forEach((mesh) => {
       const item = buffers.garment.find((entry) => entry.part.id === mesh.id);
       if (!item) return;
@@ -215,11 +233,23 @@ export function mountPreview(dock, api) {
   function handlePoint(handle) {
     const part = session.parts.find((item) => item.id === handle.part);
     const rest = restPoint(part, handle);
+    const shift = garmentShift();
     return [
-      rest[0] + handle.offset[0] - session.center[0],
-      rest[1] + handle.offset[1] - session.center[1],
-      rest[2] + handle.offset[2] - session.center[2],
+      rest[0] + handle.offset[0] + shift[0] - session.center[0],
+      rest[1] + handle.offset[1] + shift[1] - session.center[1],
+      rest[2] + handle.offset[2] + shift[2] - session.center[2],
     ];
+  }
+
+  function garmentShift() {
+    const fit = liveFit();
+    const controls = editing ? fit : controlsForPreview(fit, false);
+    const translation = controls?.translation || [0, 0, 0];
+    return translation;
+  }
+
+  function objectCenter() {
+    return garmentShift().slice();
   }
 
   function paintHud(doc) {
@@ -227,7 +257,10 @@ export function mountPreview(dock, api) {
     const visible = doc.settings?.bodyVisible !== false;
     const tone = doc.settings?.bodyTone || "#d7d0c4";
     const opacity = doc.settings?.bodyOpacity ?? 1;
-    hud.innerHTML = `<span class="preview-note">Drag to rotate · scroll to zoom · middle mouse to pan</span>
+    const navigate = editing
+      ? "Middle mouse orbits · Ctrl orbits the workspace · Shift+middle pans · scroll zooms"
+      : "Drag to rotate · scroll to zoom · middle mouse to pan";
+    hud.innerHTML = `<span class="preview-note">${navigate}</span>
       ${doc.sizes.map((size) => `<button type="button" class="size-tab ${size.code === doc.activeSize ? "on" : ""}" data-act="size" data-size="${escapeHtml(size.code)}">${escapeHtml(size.code)}</button>`).join("")}
       <label class="preview-note">Form
         <select data-preview="form">${BODY_FORMS.map((item) => `<option value="${item.id}" ${item.id === form ? "selected" : ""}>${item.name}</option>`).join("")}</select>
@@ -257,13 +290,15 @@ export function mountPreview(dock, api) {
     const twoPoints = chosen.length === 2 && chosen[0].part !== chosen[1].part;
     const lifted = chosen.length > 0 && chosen.every((handle) => handle.lifted);
     const baked = Boolean(fit?.bake);
+    const axisNote = axisLock ? ` ${axisLock.toUpperCase()} axis` : "";
     fitBar.innerHTML = `<button type="button" class="size-tab ${editing ? "on" : ""}" data-fit="edit">${editing ? "Close edit" : "Edit fit"}</button>
       <button type="button" class="size-tab" data-fit="lift" ${editing && chosen.length ? "" : "disabled"}>${lifted ? "Drop" : "Lift"}</button>
       <button type="button" class="size-tab" data-fit="snap-seams" ${editing && twoSeams ? "" : "disabled"}>Snap seams</button>
       <button type="button" class="size-tab" data-fit="snap-points" ${editing && twoPoints ? "" : "disabled"}>Snap points</button>
       <button type="button" class="size-tab" data-fit="relax" ${editing ? "" : "disabled"}>Relax</button>
       <button type="button" class="size-tab" data-fit="bake" ${editing ? "" : "disabled"}>Bake fit</button>
-      <span class="preview-note">${editing ? "Drag a handle to slide the cloth. Lift keeps a point off the body." : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
+      <button type="button" class="size-tab" data-fit="reset" ${editing ? "" : "disabled"}>Reset</button>
+      <span class="preview-note">${editing ? `Select the garment or a seam. Drag an arrow to move on X, Y, or Z.${axisNote}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
   }
 
   function draw() {
@@ -372,6 +407,99 @@ export function mountPreview(dock, api) {
       const worldPerPx = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
       paintMarker(gl, markerLocs, gem(handlePoint(handle), Math.max(1.4, worldPerPx * 7)), gl.TRIANGLES, color);
     });
+    gl.disable(gl.DEPTH_TEST);
+      const origin = gizmoOrigin();
+      const length = axisLength();
+      WORLD_AXES.forEach((axis) => {
+        const active = axisLock === axis.id;
+        const color = active ? [1, 0.86, 0.2, 1] : axis.color;
+        const arrow = arrowMesh(origin, axis.dir, length);
+        paintMarker(gl, markerLocs, arrow.line, gl.LINES, color);
+        paintMarker(gl, markerLocs, arrow.tris, gl.TRIANGLES, color);
+      });
+    gl.enable(gl.DEPTH_TEST);
+  }
+
+  function gizmoOrigin() {
+    if (modelSelected || !selection.length) return objectCenter();
+    const fit = liveFit();
+    const chosen = fit?.handles?.filter((handle) => selection.includes(handle.id)) || [];
+    if (!chosen.length) return objectCenter();
+    const sum = [0, 0, 0];
+    chosen.forEach((handle) => {
+      const point = handlePoint(handle);
+      sum[0] += point[0];
+      sum[1] += point[1];
+      sum[2] += point[2];
+    });
+    return sum.map((value) => value / chosen.length);
+  }
+
+  function axisLength() {
+    const worldPerPx = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
+    return Math.max(8, worldPerPx * 78);
+  }
+
+  function pickAxis(event) {
+    if (!lastMvp) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const origin = gizmoOrigin();
+    const length = axisLength();
+    let best = null;
+    WORLD_AXES.forEach((axis) => {
+      const tip = [
+        origin[0] + axis.dir[0] * length,
+        origin[1] + axis.dir[1] * length,
+        origin[2] + axis.dir[2] * length,
+      ];
+      const dist = segmentDistance(x, y, projectPoint(canvas, origin, lastMvp), projectPoint(canvas, tip, lastMvp));
+      if (dist < 14 && (!best || dist < best.dist)) best = { dist, axis: axis.id };
+    });
+    return best ? best.axis : null;
+  }
+
+  function pointerRay(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const basis = cameraBasis(camera);
+    const forward = [-basis.back[0], -basis.back[1], -basis.back[2]];
+    const ndcX = (x / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = 1 - (y / Math.max(1, rect.height)) * 2;
+    const halfH = Math.tan((camera.fov || 0.72) / 2);
+    const halfW = halfH * (rect.width / Math.max(1, rect.height));
+    return {
+      origin: basis.eye,
+      dir: normalize([
+        forward[0] + basis.right[0] * ndcX * halfW + basis.up[0] * ndcY * halfH,
+        forward[1] + basis.right[1] * ndcX * halfW + basis.up[1] * ndcY * halfH,
+        forward[2] + basis.right[2] * ndcX * halfW + basis.up[2] * ndcY * halfH,
+      ]),
+    };
+  }
+
+  function pickGarment(event) {
+    if (!session) return false;
+    const fit = liveFit();
+    const posed = applyFit(session.parts, fit?.handles || [], session.surface, fit?.translation || [0, 0, 0]);
+    const { origin, dir } = pointerRay(event);
+    let best = Infinity;
+    session.parts.forEach((part) => {
+      const mesh = posed.find((item) => item.id === part.id);
+      if (!mesh || !part.idx) return;
+      for (let index = 0; index < part.idx.length; index += 3) {
+        const tri = [part.idx[index], part.idx[index + 1], part.idx[index + 2]].map((vertex) => [
+          mesh.pos[vertex * 3] - session.center[0],
+          mesh.pos[vertex * 3 + 1] - session.center[1],
+          mesh.pos[vertex * 3 + 2] - session.center[2],
+        ]);
+        const hit = rayTriangle(origin, dir, tri[0], tri[1], tri[2]);
+        if (hit != null && hit < best) best = hit;
+      }
+    });
+    return best < Infinity;
   }
 
   hud.addEventListener("click", (event) => {
@@ -406,29 +534,72 @@ export function mountPreview(dock, api) {
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
-    const hit = event.button === 0 ? pickEdit(event) : null;
-    if (hit) {
-      const fit = liveFit();
+    if (editing && event.button === 1) {
       if (event.shiftKey) {
-        const ids = new Set(selection);
-        hit.ids.forEach((id) => { if (ids.has(id)) ids.delete(id); else ids.add(id); });
-        selection = [...ids];
-      } else if (!hit.ids.every((id) => selection.includes(id)) || selection.length !== hit.ids.length) {
-        selection = hit.ids;
+        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY };
+      } else {
+        camera.pivot = event.ctrlKey ? [0, 0, 0] : objectCenter();
+        dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
       }
-      dragging = { kind: "fit", moved: false, x: event.clientX, y: event.clientY, ids: selection.slice() };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (editing && event.button === 0) {
+      const axis = pickAxis(event);
+      if (axis) {
+        if (!selection.length) modelSelected = true;
+        dragging = {
+          kind: selection.length ? "fit" : "model",
+          moved: false,
+          x: event.clientX,
+          y: event.clientY,
+          ids: selection.slice(),
+          axis,
+          anchor: gizmoOrigin(),
+        };
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+      const hit = pickEdit(event);
+      if (hit) {
+        modelSelected = false;
+        if (event.shiftKey) {
+          const ids = new Set(selection);
+          hit.ids.forEach((id) => { if (ids.has(id)) ids.delete(id); else ids.add(id); });
+          selection = [...ids];
+        } else if (!hit.ids.every((id) => selection.includes(id)) || selection.length !== hit.ids.length) {
+          selection = hit.ids;
+        }
+        dragging = { kind: "fit", moved: false, x: event.clientX, y: event.clientY, ids: selection.slice(), axis: null, anchor: gizmoOrigin() };
+        paintFit();
+        draw();
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+      if (pickGarment(event)) {
+        selection = [];
+        modelSelected = true;
+        dragging = { kind: "model", moved: false, x: event.clientX, y: event.clientY, axis: null, anchor: objectCenter() };
+        paintFit();
+        draw();
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+      selection = [];
+      modelSelected = false;
       paintFit();
       draw();
-    } else {
-      dragging = { kind: "orbit", button: event.button, x: event.clientX, y: event.clientY, ...camera };
+      return;
     }
+    if (event.button === 0) camera.pivot = objectCenter();
+    dragging = { kind: "view", button: event.button, x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch, panX: camera.panX, panY: camera.panY };
     canvas.setPointerCapture(event.pointerId);
   }, listen);
   canvas.addEventListener("pointermove", (event) => {
     if (!dragging) return;
     const dx = event.clientX - dragging.x;
     const dy = event.clientY - dragging.y;
-    if (dragging.kind === "fit") {
+    if (dragging.kind === "fit" || dragging.kind === "model") {
       dragging.x = event.clientX;
       dragging.y = event.clientY;
       if (!dragging.moved) {
@@ -436,14 +607,16 @@ export function mountPreview(dock, api) {
         api.history?.();
       }
       const fit = liveFit();
-      const anchor = fit?.handles?.find((handle) => handle.id === dragging.ids[0]);
-      if (fit && anchor && (dx || dy)) {
-        dragHandles(fit, session.parts, session.surface, dragging.ids, worldDelta(camera, canvas, dx, dy, handlePoint(anchor)));
-        syncGarment(fit.handles);
+      const axis = dragging.axis || axisLock;
+      if (fit && (dx || dy)) {
+        const delta = worldDelta(camera, canvas, dx, dy, dragging.anchor || objectCenter());
+        if (dragging.kind === "model") translateModel(fit, delta, axis);
+        else dragHandles(fit, session.parts, session.surface, dragging.ids, delta, axis);
+        syncGarment(fit.handles, fit.translation);
       }
-    } else if (dragging.button === 1) {
+    } else if (dragging.kind === "pan" || (dragging.kind === "view" && dragging.button === 1)) {
       camera.panX = dragging.panX + dx * 0.08;
-      camera.panY = dragging.panY - dy * 0.08;
+      camera.panY = dragging.panY + (dragging.kind === "pan" ? dy : -dy) * 0.08;
     } else {
       camera.yaw = dragging.yaw + dx * 0.01;
       camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch - dy * 0.01));
@@ -451,8 +624,20 @@ export function mountPreview(dock, api) {
     draw();
   }, listen);
   canvas.addEventListener("pointerup", () => {
-    if (dragging?.kind === "fit") api.touch?.();
+    if (dragging?.kind === "fit" || dragging?.kind === "model") api.touch?.();
+    axisLock = null;
     dragging = null;
+    if (editing) paintFit();
+  }, listen);
+  window.addEventListener("keydown", (event) => {
+    if (!editing || !dragging || event.repeat) return;
+    if (event.target?.closest?.("input, textarea, select")) return;
+    const key = event.key.toLowerCase();
+    if (key !== "x" && key !== "y" && key !== "z") return;
+    event.preventDefault();
+    const next = event.shiftKey ? { x: "yz", y: "xz", z: "xy" }[key] : key;
+    axisLock = axisLock === next ? null : next;
+    paintFit();
   }, listen);
   fitBar.addEventListener("click", (event) => {
     const button = event.target.closest("[data-fit]");
@@ -464,9 +649,12 @@ export function mountPreview(dock, api) {
       relaxFrame += 1;
       editing = !editing;
       selection = [];
+      modelSelected = false;
+      axisLock = null;
       if (editing) ensureFit(doc, solved.sizeCode, session.parts);
       const controls = controlsForPreview(liveFit(), editing);
-      syncGarment(controls ? controls.handles : []);
+      syncGarment(controls ? controls.handles : [], controls ? controls.translation : [0, 0, 0]);
+      paintHud(doc);
       paintFit();
       draw();
       return;
@@ -506,12 +694,12 @@ export function mountPreview(dock, api) {
       const step = () => {
         if (token !== relaxFrame) return;
         const moved = relaxStep(fit, session.parts, session.surface, session.targets);
-        syncGarment(fit.handles);
+        syncGarment(fit.handles, fit.translation);
         draw();
         if (moved > 0.18) requestAnimationFrame(step);
         else {
           fit.handles.forEach((handle) => { handle.lifted = false; });
-          syncGarment(fit.handles);
+          syncGarment(fit.handles, fit.translation);
           draw();
           paintFit();
           api.touch?.();
@@ -520,12 +708,34 @@ export function mountPreview(dock, api) {
       step();
       return;
     }
+    if (action === "reset") {
+      relaxFrame += 1;
+      api.history?.();
+      resetFit(fit);
+      selection = [];
+      modelSelected = false;
+      axisLock = null;
+      camera.yaw = camera.home?.yaw ?? 0.55;
+      camera.pitch = camera.home?.pitch ?? 0.22;
+      camera.distance = camera.home?.distance ?? camera.distance;
+      camera.fov = camera.home?.fov ?? 0.72;
+      camera.panX = 0;
+      camera.panY = 0;
+      camera.panZ = 0;
+      camera.pivot = [0, 0, 0];
+      syncGarment([], [0, 0, 0]);
+      paintHud(doc);
+      paintFit();
+      draw();
+      api.touch?.();
+      return;
+    }
     if (action === "bake") {
       api.history?.();
       bakeFit(fit);
       api.touch?.();
     }
-    syncGarment(fit.handles);
+    syncGarment(fit.handles, fit.translation);
     paintFit();
     draw();
     api.touch?.();
@@ -715,14 +925,19 @@ function perspective(fov, aspect, near, far) {
   ];
 }
 
+function viewTarget(camera) {
+  const pivot = camera.pivot || [0, 0, 0];
+  return [pivot[0] + (camera.panX || 0), pivot[1] + (camera.panY || 0), pivot[2] + (camera.panZ || 0)];
+}
+
 function look(camera) {
   const cp = Math.cos(camera.pitch);
+  const target = viewTarget(camera);
   const eye = [
-    camera.panX + Math.sin(camera.yaw) * cp * camera.distance,
-    camera.panY + Math.sin(camera.pitch) * camera.distance,
-    Math.cos(camera.yaw) * cp * camera.distance,
+    target[0] + Math.sin(camera.yaw) * cp * camera.distance,
+    target[1] + Math.sin(camera.pitch) * camera.distance,
+    target[2] + Math.cos(camera.yaw) * cp * camera.distance,
   ];
-  const target = [camera.panX, camera.panY, 0];
   const z = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
   const x = normalize(cross([0, 1, 0], z));
   const y = cross(z, x);
@@ -765,16 +980,16 @@ function hexRgb(hex) {
 
 function cameraBasis(camera) {
   const cp = Math.cos(camera.pitch);
+  const target = viewTarget(camera);
   const eye = [
-    camera.panX + Math.sin(camera.yaw) * cp * camera.distance,
-    camera.panY + Math.sin(camera.pitch) * camera.distance,
-    Math.cos(camera.yaw) * cp * camera.distance,
+    target[0] + Math.sin(camera.yaw) * cp * camera.distance,
+    target[1] + Math.sin(camera.pitch) * camera.distance,
+    target[2] + Math.cos(camera.yaw) * cp * camera.distance,
   ];
-  const target = [camera.panX, camera.panY, 0];
   const back = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
   const right = normalize(cross([0, 1, 0], back));
   const up = cross(back, right);
-  return { eye, right, up };
+  return { eye, right, up, back };
 }
 
 function worldDelta(camera, canvas, dx, dy, point) {
@@ -819,6 +1034,52 @@ function paintMarker(gl, locs, positions, mode, color) {
   gl.uniform4f(locs.color, color[0], color[1], color[2], color[3]);
   gl.drawArrays(mode, 0, data.length / 3);
   gl.deleteBuffer(buf);
+}
+
+const WORLD_AXES = [
+  { id: "x", dir: [1, 0, 0], color: [0.86, 0.22, 0.18, 1] },
+  { id: "y", dir: [0, 1, 0], color: [0.22, 0.68, 0.28, 1] },
+  { id: "z", dir: [0, 0, 1], color: [0.2, 0.42, 0.86, 1] },
+];
+
+function arrowMesh(origin, dir, length) {
+  const tip = [origin[0] + dir[0] * length, origin[1] + dir[1] * length, origin[2] + dir[2] * length];
+  const side = Math.abs(dir[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
+  const u = normalize(cross(dir, side));
+  const v = cross(dir, u);
+  const base = [origin[0] + dir[0] * length * 0.72, origin[1] + dir[1] * length * 0.72, origin[2] + dir[2] * length * 0.72];
+  const radius = length * 0.09;
+  const ring = [];
+  for (let i = 0; i < 7; i++) {
+    const angle = (i / 7) * Math.PI * 2;
+    ring.push([
+      base[0] + (u[0] * Math.cos(angle) + v[0] * Math.sin(angle)) * radius,
+      base[1] + (u[1] * Math.cos(angle) + v[1] * Math.sin(angle)) * radius,
+      base[2] + (u[2] * Math.cos(angle) + v[2] * Math.sin(angle)) * radius,
+    ]);
+  }
+  const tris = [];
+  for (let i = 0; i < ring.length; i++) {
+    const next = ring[(i + 1) % ring.length];
+    tris.push(...tip, ...ring[i], ...next);
+  }
+  return { line: [...origin, ...tip], tris };
+}
+
+function rayTriangle(origin, dir, a, b, c) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const p = cross(dir, ac);
+  const det = ab[0] * p[0] + ab[1] * p[1] + ab[2] * p[2];
+  if (Math.abs(det) < 1e-6) return null;
+  const tv = [origin[0] - a[0], origin[1] - a[1], origin[2] - a[2]];
+  const u = (tv[0] * p[0] + tv[1] * p[1] + tv[2] * p[2]) / det;
+  if (u < 0 || u > 1) return null;
+  const q = cross(tv, ab);
+  const v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) / det;
+  if (v < 0 || u + v > 1) return null;
+  const t = (ac[0] * q[0] + ac[1] * q[1] + ac[2] * q[2]) / det;
+  return t > 0 ? t : null;
 }
 
 function gem(center, radius) {

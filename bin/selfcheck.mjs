@@ -11,7 +11,7 @@ import { SIZE_CHARTS } from "../assets/js/sizeCharts.js";
 import { buildMannequin } from "../assets/js/MannequinBuilder.js";
 import { buildGarmentGeometry } from "../assets/js/GarmentDrapeEngine.js";
 import { drapeGarment } from "../assets/js/panelDrape.js";
-import { applyFit, bakeFit, columnLength, createFit, dragHandles, relaxStep, restPoint, restTargets, rowGirth, snapPoints, snapSeams } from "../assets/js/fitEdit.js";
+import { applyFit, bakeFit, columnLength, createFit, dragHandles, relaxStep, resetFit, restPoint, restTargets, rowGirth, snapPoints, snapSeams, translateModel } from "../assets/js/fitEdit.js";
 import { readFileSync } from "node:fs";
 import { copyRepeatsToSize } from "../assets/js/repeats.js";
 
@@ -321,6 +321,18 @@ check(fit.handles.every((handle) => !handle.lifted), "relax seats lifted handles
 bakeFit(fit);
 const saved = JSON.parse(JSON.stringify(fit));
 check(saved.bake.handles.length === fit.handles.length && saved.bake.links.some((link) => link.type === "seam"), "bake keeps the handles and the seam snap for this size");
+const mover = createFit(fitParts);
+translateModel(mover, [3, 8, -4], "y");
+const shifted = applyFit(fitParts, mover.handles, shell.surface, mover.translation).find((mesh) => mesh.id === "body");
+check(mover.translation[0] === 0 && mover.translation[1] === 8 && mover.translation[2] === 0, "an axis constraint moves the garment on that axis only");
+check(Math.abs(shifted.pos[1] - fitParts[0].rest[1] - 8) < 0.8, "translating the garment moves the cloth");
+mover.handles[0].offset = [4, 2, 1];
+mover.handles[0].lifted = true;
+mover.links.push({ type: "point", a: "a", b: "b" });
+mover.bake = { handles: [] };
+resetFit(mover);
+check(mover.bake === null && mover.links.length === 0 && mover.translation.every((value) => value === 0), "reset clears the baked fit");
+check(mover.handles.every((handle) => !handle.lifted && handle.offset.every((value) => value === 0)), "reset restores the original handles");
 
 const graded = defaultDocument({ sizes: ["M", "L"], activeSize: "M" });
 graded.library = [
