@@ -1,0 +1,8 @@
+Options -Indexes
+AddType application/javascript .js
+AddType text/css .css
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^data/ - [F,L]
+</IfModule>

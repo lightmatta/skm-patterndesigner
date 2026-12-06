@@ -1,0 +1,6 @@
+/data/*.sqlite
+/data/*.sqlite-*
+/data/installed.lock
+/data/config.php
+.DS_Store
+*.log

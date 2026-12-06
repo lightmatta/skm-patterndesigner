@@ -1,0 +1,6 @@
+{
+  "name": "knitforge-cad",
+  "private": true,
+  "type": "module",
+  "description": "Optional math self-check only. KnitForge CAD runs in production on PHP with no Node.js build."
+}
