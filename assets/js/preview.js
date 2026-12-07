@@ -25,7 +25,8 @@ import {
  * garment centre. Zooming in samples a yarn-fibre atlas and its normal map.
  */
 export function mountPreview(dock, api) {
-  dock.innerHTML = `<canvas class="preview-canvas"></canvas><div class="preview-marquee"></div><div class="preview-hud"></div><div class="preview-fit"></div>`;
+  dock.innerHTML = `<div class="preview-resize" title="Drag to resize the preview"></div><canvas class="preview-canvas"></canvas><div class="preview-marquee"></div><div class="preview-hud"></div><div class="preview-fit"></div>`;
+  const resizeHandle = dock.querySelector(".preview-resize");
   const canvas = dock.querySelector("canvas");
   const marqueeEl = dock.querySelector(".preview-marquee");
   const hud = dock.querySelector(".preview-hud");
@@ -261,7 +262,7 @@ export function mountPreview(dock, api) {
     const tone = doc.settings?.bodyTone || "#d7d0c4";
     const opacity = doc.settings?.bodyOpacity ?? 1;
     const navigate = editing
-      ? "Middle mouse orbits the view · Ctrl+middle orbits the garment · Ctrl+left pans · Shift+middle pans reversed · Ctrl+X ghost · Ctrl+W wire"
+      ? "Ctrl+left orbits the garment at the cursor · Ctrl+middle orbits the garment · Shift+middle pans, left-right reversed · Ctrl+X ghost · Ctrl+W wire"
       : "Drag to rotate · scroll to zoom · middle mouse to pan · Ctrl+X ghost · Ctrl+W wire";
     hud.innerHTML = `<span class="preview-note">${navigate}</span>
       ${doc.sizes.map((size) => `<button type="button" class="size-tab ${size.code === doc.activeSize ? "on" : ""}" data-act="size" data-size="${escapeHtml(size.code)}">${escapeHtml(size.code)}</button>`).join("")}
@@ -398,6 +399,7 @@ export function mountPreview(dock, api) {
     if (!fit || !gl.getProgramParameter(markerProgram, gl.LINK_STATUS)) return;
     gl.useProgram(markerProgram);
     gl.uniformMatrix4fv(markerLocs.mvp, false, mvp);
+    if (garmentGhost) gl.disable(gl.DEPTH_TEST);
     const selected = new Set(selection);
     const seams = new Map();
     fit.handles.forEach((handle) => {
@@ -581,12 +583,57 @@ export function mountPreview(dock, api) {
     modelSelected = false;
   }
 
+  function cursorHeightPivot(event) {
+    const center = objectCenter();
+    const basis = cameraBasis(camera);
+    const forward = [-basis.back[0], -basis.back[1], -basis.back[2]];
+    const ray = pointerRay(event);
+    const denom = forward[0] * ray.dir[0] + forward[1] * ray.dir[1] + forward[2] * ray.dir[2];
+    let y = center[1];
+    if (Math.abs(denom) > 1e-5) {
+      const t = (
+        forward[0] * (center[0] - ray.origin[0])
+        + forward[1] * (center[1] - ray.origin[1])
+        + forward[2] * (center[2] - ray.origin[2])
+      ) / denom;
+      if (t > 0) y = ray.origin[1] + ray.dir[1] * t;
+    }
+    return [center[0], y, center[2]];
+  }
+
+  let resizing = null;
+  resizeHandle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    resizing = { y: event.clientY, height: dock.getBoundingClientRect().height };
+    resizeHandle.classList.add("dragging");
+    resizeHandle.setPointerCapture(event.pointerId);
+  }, listen);
+  resizeHandle.addEventListener("pointermove", (event) => {
+    if (!resizing) return;
+    const parent = dock.parentElement.getBoundingClientRect();
+    const next = resizing.height + (resizing.y - event.clientY);
+    const height = Math.max(140, Math.min(Math.max(180, parent.height - 80), next));
+    dock.style.height = `${height}px`;
+    dock.style.flex = "0 0 auto";
+    resize();
+    draw();
+  }, listen);
+  resizeHandle.addEventListener("pointerup", () => {
+    resizing = null;
+    resizeHandle.classList.remove("dragging");
+  }, listen);
+  resizeHandle.addEventListener("pointercancel", () => {
+    resizing = null;
+    resizeHandle.classList.remove("dragging");
+  }, listen);
+
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
     if (editing && event.button === 1) {
       if (event.shiftKey) {
-        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, reverseX: true, reverseY: true };
+        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: true, reverseY: true };
       } else if (event.ctrlKey) {
         const center = objectCenter();
         camera.pivot = center;
@@ -601,7 +648,12 @@ export function mountPreview(dock, api) {
       return;
     }
     if (editing && event.button === 0 && event.ctrlKey) {
-      dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, reverseX: false, reverseY: true };
+      const pivot = cursorHeightPivot(event);
+      camera.pivot = pivot;
+      camera.panX = 0;
+      camera.panY = 0;
+      camera.panZ = 0;
+      dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
       canvas.setPointerCapture(event.pointerId);
       return;
     }
@@ -674,11 +726,17 @@ export function mountPreview(dock, api) {
         else dragHandles(fit, session.parts, session.surface, dragging.ids, delta, axis);
         syncGarment(fit.handles, fit.translation);
       }
-    } else if (dragging.kind === "pan" || (dragging.kind === "view" && dragging.button === 1)) {
-      const signX = dragging.reverseX ? -1 : 1;
-      const signY = dragging.reverseY ? 1 : -1;
-      camera.panX = dragging.panX + signX * dx * 0.08;
-      camera.panY = dragging.panY + signY * dy * 0.08;
+    } else if (dragging.kind === "pan") {
+      const basis = cameraBasis(camera);
+      const scale = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
+      const horizontal = (dragging.reverseX ? 1 : -1) * dx * scale;
+      const vertical = (dragging.reverseY ? 1 : -1) * dy * scale;
+      camera.panX = dragging.panX + basis.right[0] * horizontal + basis.up[0] * vertical;
+      camera.panY = dragging.panY + basis.right[1] * horizontal + basis.up[1] * vertical;
+      camera.panZ = (dragging.panZ || 0) + basis.right[2] * horizontal + basis.up[2] * vertical;
+    } else if (dragging.kind === "view" && dragging.button === 1) {
+      camera.panX = dragging.panX + dx * 0.08;
+      camera.panY = dragging.panY - dy * 0.08;
     } else {
       camera.yaw = dragging.yaw + dx * 0.01;
       camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch - dy * 0.01));
