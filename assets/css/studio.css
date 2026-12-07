@@ -118,6 +118,10 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.02e
 .preview-note { font-size: 0.75rem; color: var(--muted); background: rgba(255,255,255,0.88); border-radius: 999px; padding: 0.25rem 0.55rem; display: inline-flex; align-items: center; gap: 0.35rem; }
 .preview-hud select, .preview-hud input[type="color"] { background: #fff; border: 1px solid var(--line); border-radius: 8px; }
 .preview-hud input[type="range"] { width: 5.5rem; }
+.preview-orbit { position: absolute; top: 3.4rem; right: 8px; z-index: 3; width: 15.5rem; display: flex; flex-direction: column; gap: 0.35rem; padding: 0.6rem 0.7rem; background: rgba(255,255,255,0.96); border: 1px solid var(--line); border-radius: 12px; font-size: 0.75rem; color: var(--ink); }
+.preview-orbit[hidden] { display: none; }
+.preview-orbit label { display: flex; align-items: center; gap: 0.4rem; }
+.preview-orbit-note { margin: 0; color: var(--muted); }
 .preview-fit { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 2; display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 .preview-fit button:disabled { opacity: 0.4; }
 .rail { border-left: 1px solid var(--line); background: var(--bg-elev); overflow: auto; padding: 0.9rem 1rem 2rem; }

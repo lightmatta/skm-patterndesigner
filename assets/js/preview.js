@@ -4,7 +4,9 @@ import { loadAnnyBody } from "./annyBody.js";
 import { buildYarnAtlas } from "./yarnAtlas.js";
 import {
   applyFit,
+  assessSurface,
   bakeFit,
+  commitSurface,
   controlsForPreview,
   dragHandles,
   ensureFit,
@@ -25,12 +27,15 @@ import {
  * middle of the garment. Zooming in samples a yarn-fibre atlas and its normal map.
  */
 export function mountPreview(dock, api) {
-  dock.innerHTML = `<div class="preview-resize" title="Drag to resize the preview"></div><canvas class="preview-canvas"></canvas><div class="preview-marquee"></div><div class="preview-hud"></div><div class="preview-fit"></div>`;
+  dock.innerHTML = `<div class="preview-resize" title="Drag to resize the preview"></div><canvas class="preview-canvas"></canvas><div class="preview-marquee"></div><div class="preview-hud"></div><div class="preview-orbit" hidden></div><div class="preview-fit"></div>`;
   const resizeHandle = dock.querySelector(".preview-resize");
   const canvas = dock.querySelector("canvas");
   const marqueeEl = dock.querySelector(".preview-marquee");
   const hud = dock.querySelector(".preview-hud");
+  const orbitPanel = dock.querySelector(".preview-orbit");
   const fitBar = dock.querySelector(".preview-fit");
+  const nav = loadViewDefaults();
+  let orbitOpen = false;
   const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
   const camera = { yaw: 0.55, pitch: 0.22, distance: 120, fov: 0.72, panX: 0, panY: 0, panZ: 0, pivot: [0, 0, 0], fitted: false, key: "" };
   let dragging = null;
@@ -237,7 +242,9 @@ export function mountPreview(dock, api) {
 
   function syncGarment(handles, translation = [0, 0, 0]) {
     if (!session || !buffers) return;
-    const posed = applyFit(session.parts, handles, session.surface, translation);
+    const fit = liveFit();
+    const posed = applyFit(session.parts, handles, session.surface, translation, { cloth: fit?.cloth });
+    session.probes = assessSurface(session.parts, posed, session.surface, nav.density);
     posed.forEach((mesh) => {
       const item = buffers.garment.find((entry) => entry.part.id === mesh.id);
       if (!item) return;
@@ -357,7 +364,45 @@ export function mountPreview(dock, api) {
       </label>
       <button type="button" class="size-tab ${visible ? "on" : ""}" data-preview="body">${visible ? "Hide body form" : "Show body form"}</button>
       <label class="preview-note">Opacity <input data-preview="opacity" type="range" min="0.15" max="1" step="0.05" value="${opacity}"></label>
-      <label class="preview-note">Tone <input data-preview="tone" type="color" value="${tone}"></label>`;
+      <label class="preview-note">Tone <input data-preview="tone" type="color" value="${tone}"></label>
+      <button type="button" class="size-tab ${orbitOpen ? "on" : ""}" data-preview="orbit">Orbit</button>`;
+    paintOrbit();
+  }
+
+  function paintOrbit() {
+    if (!orbitPanel) return;
+    orbitPanel.hidden = !orbitOpen;
+    if (!orbitOpen) return;
+    orbitPanel.innerHTML = `<strong>View</strong>
+      <label><input data-view="panX" type="checkbox" ${nav.panX ? "checked" : ""}> Reverse pan left / right</label>
+      <label><input data-view="panY" type="checkbox" ${nav.panY ? "checked" : ""}> Reverse pan up / down</label>
+      <label><input data-view="orbitX" type="checkbox" ${nav.orbitX ? "checked" : ""}> Reverse orbit left / right</label>
+      <label><input data-view="orbitY" type="checkbox" ${nav.orbitY ? "checked" : ""}> Reverse orbit up / down</label>
+      <p class="preview-orbit-note">Saved on this browser. Shift still flips pan left / right once more.</p>`;
+  }
+
+  function panFlags(shift) {
+    return {
+      reverseX: Boolean(nav.panX) !== Boolean(shift),
+      reverseY: !nav.panY,
+    };
+  }
+
+  function orbitScale() {
+    return {
+      x: nav.orbitX ? -1 : 1,
+      y: nav.orbitY ? -1 : 1,
+    };
+  }
+
+  function saveNav() {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({
+      panX: nav.panX,
+      panY: nav.panY,
+      orbitX: nav.orbitX,
+      orbitY: nav.orbitY,
+      density: nav.density,
+    }));
   }
 
   function paintFit() {
@@ -381,6 +426,10 @@ export function mountPreview(dock, api) {
     const lifted = chosen.length > 0 && chosen.every((handle) => handle.lifted);
     const baked = Boolean(fit?.bake);
     const axisNote = axisLock ? ` ${axisLock.toUpperCase()} axis` : "";
+    const surfaceSet = Boolean(fit?.surface?.set) && fit.surface.density === nav.density;
+    const probe = session?.probes;
+    const surfaceDetail = probe ? ` ${probe.worstEase.toFixed(1)} cm off the ease, ${probe.spacingFaults} uneven gaps.` : "";
+    const surfaceNote = editing ? (surfaceSet ? " Surface grid set." : ` Surface grid not set.${surfaceDetail}`) : "";
     fitBar.innerHTML = `<button type="button" class="size-tab ${editing ? "on" : ""}" data-fit="edit">${editing ? "Close edit" : "Edit fit"}</button>
       <button type="button" class="size-tab" data-fit="lift" ${editing && chosen.length ? "" : "disabled"}>${lifted ? "Drop" : "Lift"}</button>
       <button type="button" class="size-tab" data-fit="snap-seams" ${editing && twoSeams ? "" : "disabled"}>Snap seams</button>
@@ -388,7 +437,8 @@ export function mountPreview(dock, api) {
       <button type="button" class="size-tab" data-fit="relax" ${editing ? "" : "disabled"}>Relax</button>
       <button type="button" class="size-tab" data-fit="bake" ${editing ? "" : "disabled"}>Bake fit</button>
       <button type="button" class="size-tab" data-fit="reset" ${editing ? "" : "disabled"}>Reset</button>
-      <span class="preview-note">${editing ? `Drag a box around points. A selected seam turns green. Neighbours turn light blue. Left and right step along the seam; up and down step through seams.${axisNote}${garmentGhost ? " Ghost on." : ""}${wireframe ? " Wireframe on." : ""}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
+      <label class="preview-note">Grid <input data-surface="density" type="range" min="3" max="12" step="1" value="${nav.density}" ${editing ? "" : "disabled"}> ${nav.density}</label>
+      <span class="preview-note">${editing ? `Drag a box around points. A selected seam turns green. Neighbours turn light blue. Left and right step along the seam; up and down step through seams.${axisNote}${garmentGhost ? " Ghost on." : ""}${wireframe ? " Wireframe on." : ""}${surfaceNote}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
   }
 
   function draw() {
@@ -534,6 +584,19 @@ export function mountPreview(dock, api) {
         paintMarker(gl, markerLocs, arrow.line, gl.LINES, color);
         paintMarker(gl, markerLocs, arrow.tris, gl.TRIANGLES, color);
       });
+    if (editing && session.probes?.nodes) {
+      const worldPerPx = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
+      const dot = Math.max(1.05, worldPerPx * 4.6);
+      const settled = Boolean(fit.surface?.set) && fit.surface.density === nav.density;
+      session.probes.nodes.forEach((node) => {
+        const point = [
+          node.point[0] - session.center[0],
+          node.point[1] - session.center[1],
+          node.point[2] - session.center[2],
+        ];
+        paintMarker(gl, markerLocs, gem(point, dot), gl.TRIANGLES, settled ? [0.05, 0.78, 0.62, 1] : [0.95, 0.38, 0.1, 1]);
+      });
+    }
     gl.enable(gl.DEPTH_TEST);
   }
 
@@ -600,7 +663,7 @@ export function mountPreview(dock, api) {
   function pickGarment(event) {
     if (!session) return false;
     const fit = liveFit();
-    const posed = applyFit(session.parts, fit?.handles || [], session.surface, fit?.translation || [0, 0, 0]);
+    const posed = applyFit(session.parts, fit?.handles || [], session.surface, fit?.translation || [0, 0, 0], { cloth: fit?.cloth });
     const { origin, dir } = pointerRay(event);
     let best = Infinity;
     session.parts.forEach((part) => {
@@ -621,13 +684,45 @@ export function mountPreview(dock, api) {
 
   hud.addEventListener("click", (event) => {
     const control = event.target.closest("[data-preview]");
-    if (!control || control.dataset.preview !== "body") return;
+    if (!control) return;
+    if (control.dataset.preview === "orbit") {
+      event.stopPropagation();
+      orbitOpen = !orbitOpen;
+      paintHud(api.get().doc);
+      return;
+    }
+    if (control.dataset.preview !== "body") return;
     event.stopPropagation();
     const current = settings();
     current.bodyVisible = current.bodyVisible === false;
     draw();
     paintHud(api.get().doc);
     api.touch?.();
+  }, listen);
+  orbitPanel.addEventListener("change", (event) => {
+    const key = event.target.dataset.view;
+    if (!key) return;
+    event.stopPropagation();
+    nav[key] = event.target.checked;
+    saveNav();
+  }, listen);
+  orbitPanel.addEventListener("pointerdown", (event) => event.stopPropagation(), listen);
+  fitBar.addEventListener("input", (event) => {
+    if (event.target.dataset.surface !== "density") return;
+    nav.density = Math.max(3, Math.min(12, Math.round(Number(event.target.value) || 6)));
+    const label = event.target.parentElement;
+    if (label) label.lastChild.textContent = ` ${nav.density}`;
+    const fit = liveFit();
+    if (fit?.surface) fit.surface.set = false;
+    const controls = controlsForPreview(fit, editing);
+    if (controls && session) syncGarment(controls.handles, controls.translation);
+    draw();
+  }, listen);
+  fitBar.addEventListener("change", (event) => {
+    if (event.target.dataset.surface !== "density") return;
+    saveNav();
+    api.touch?.();
+    paintFit();
   }, listen);
   hud.addEventListener("change", (event) => {
     const kind = event.target.dataset.preview;
@@ -786,9 +881,11 @@ export function mountPreview(dock, api) {
     event.preventDefault();
     if (editing && event.button === 1) {
       if (event.shiftKey) {
-        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: true, reverseY: true };
+        const flags = panFlags(true);
+        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: flags.reverseX, reverseY: flags.reverseY };
       } else if (event.ctrlKey) {
-        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: false, reverseY: true };
+        const flags = panFlags(false);
+        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: flags.reverseX, reverseY: flags.reverseY };
       } else {
         dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
       }
@@ -843,7 +940,8 @@ export function mountPreview(dock, api) {
       return;
     }
     if (event.button === 0) camera.pivot = objectCenter();
-    dragging = { kind: "view", button: event.button, x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch, panX: camera.panX, panY: camera.panY };
+    const viewPan = panFlags(false);
+    dragging = { kind: "view", button: event.button, x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: viewPan.reverseX, reverseY: viewPan.reverseY };
     canvas.setPointerCapture(event.pointerId);
   }, listen);
   canvas.addEventListener("pointermove", (event) => {
@@ -895,11 +993,17 @@ export function mountPreview(dock, api) {
       camera.panY = dragging.panY + basis.right[1] * horizontal + basis.up[1] * vertical;
       camera.panZ = (dragging.panZ || 0) + basis.right[2] * horizontal + basis.up[2] * vertical;
     } else if (dragging.kind === "view" && dragging.button === 1) {
-      camera.panX = dragging.panX + dx * 0.08;
-      camera.panY = dragging.panY - dy * 0.08;
+      const basis = cameraBasis(camera);
+      const scale = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
+      const horizontal = (dragging.reverseX ? 1 : -1) * dx * scale;
+      const vertical = (dragging.reverseY ? 1 : -1) * dy * scale;
+      camera.panX = dragging.panX + basis.right[0] * horizontal + basis.up[0] * vertical;
+      camera.panY = dragging.panY + basis.right[1] * horizontal + basis.up[1] * vertical;
+      camera.panZ = (dragging.panZ || 0) + basis.right[2] * horizontal + basis.up[2] * vertical;
     } else {
-      camera.yaw = dragging.yaw + dx * 0.01;
-      camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch - dy * 0.01));
+      const turn = orbitScale();
+      camera.yaw = dragging.yaw + dx * 0.01 * turn.x;
+      camera.pitch = Math.max(-1.2, Math.min(1.2, dragging.pitch - dy * 0.01 * turn.y));
     }
     draw();
   }, listen);
@@ -1003,13 +1107,16 @@ export function mountPreview(dock, api) {
       let passes = 0;
       const step = () => {
         if (token !== relaxFrame) return;
-        const moved = relaxStep(fit, session.parts, session.surface, session.targets);
+        const moved = relaxStep(fit, session.parts, session.surface, nav.density);
         syncGarment(fit.handles, fit.translation);
         draw();
         passes += 1;
-        if (moved > 0.18 && passes < 8) requestAnimationFrame(step);
+        const probes = session.probes;
+        const clear = Boolean(probes?.ok);
+        if ((moved > 0.18 || !clear) && passes < 8) requestAnimationFrame(step);
         else {
           fit.handles.forEach((handle) => { handle.lifted = false; });
+          commitSurface(fit, session.parts, session.surface, nav.density);
           syncGarment(fit.handles, fit.translation);
           draw();
           paintFit();
@@ -1460,6 +1567,24 @@ function gem(center, radius) {
   const out = [];
   faces.forEach((face) => face.forEach((index) => out.push(...v[index])));
   return out;
+}
+
+const VIEW_KEY = "knitforge-view";
+
+function loadViewDefaults() {
+  const base = { panX: false, panY: false, orbitX: false, orbitY: false, density: 6 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || "{}");
+    return {
+      panX: Boolean(saved.panX),
+      panY: Boolean(saved.panY),
+      orbitX: Boolean(saved.orbitX),
+      orbitY: Boolean(saved.orbitY),
+      density: Math.max(3, Math.min(12, Math.round(Number(saved.density) || base.density))),
+    };
+  } catch {
+    return base;
+  }
 }
 
 function escapeHtml(value) {

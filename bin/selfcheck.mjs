@@ -11,7 +11,7 @@ import { SIZE_CHARTS } from "../assets/js/sizeCharts.js";
 import { buildMannequin } from "../assets/js/MannequinBuilder.js";
 import { buildGarmentGeometry } from "../assets/js/GarmentDrapeEngine.js";
 import { drapeGarment } from "../assets/js/panelDrape.js";
-import { applyFit, bakeFit, columnLength, createFit, dragHandles, relaxStep, resetFit, restPoint, restTargets, rowGirth, snapPoints, snapSeams, translateModel } from "../assets/js/fitEdit.js";
+import { applyFit, assessSurface, bakeFit, columnLength, commitSurface, createFit, dragHandles, relaxStep, resetFit, restPoint, restTargets, rowGirth, snapPoints, snapSeams, surfaceNodes, translateModel } from "../assets/js/fitEdit.js";
 import { readFileSync } from "node:fs";
 import { copyRepeatsToSize } from "../assets/js/repeats.js";
 
@@ -352,6 +352,15 @@ let relaxMoved = 1;
 for (; relaxPasses < 14 && relaxMoved > 0.15; relaxPasses += 1) relaxMoved = relaxStep(sunk, fitParts, shell.surface);
 check(relaxPasses < 14, `relax finishes without repeating (${relaxPasses} passes, last ${relaxMoved.toFixed(2)})`);
 check(relaxStep(sunk, fitParts, shell.surface) < 0.2, "a finished relax does not ease the same way again");
+const grid = surfaceNodes(fitParts, 6);
+const bodyRow = grid.filter((node) => node.part === "body" && node.j === 0);
+const steps = bodyRow.slice(1).map((node, index) => node.gu - bodyRow[index].gu);
+check(bodyRow.length >= 4 && steps.every((step) => Math.abs(step - steps[0]) < 0.001), "surface nodes are evenly spaced across the panel");
+const recorded = createFit(fitParts);
+const report = commitSurface(recorded, fitParts, shell.surface, 5);
+check(recorded.surface.nodes.length > 12 && recorded.surface.density === 5, "a finished relax records the surface grid");
+check(report.nodes.every((node) => node.point.length === 3), "surface nodes sit on the garment");
+check(resetFit(recorded).surface === null, "reset clears the surface grid");
 
 const graded = defaultDocument({ sizes: ["M", "L"], activeSize: "M" });
 graded.library = [

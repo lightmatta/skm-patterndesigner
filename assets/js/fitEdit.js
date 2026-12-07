@@ -94,6 +94,8 @@ export function resetFit(fit) {
   });
   fit.links = [];
   fit.translation = [0, 0, 0];
+  fit.surface = null;
+  fit.cloth = null;
   fit.bake = null;
   return fit;
 }
@@ -559,6 +561,10 @@ export function applyFit(parts, handles, surface, translation = [0, 0, 0], optio
       pos[i + 1] = point[1];
       pos[i + 2] = point[2];
     });
+    const cloth = options.cloth?.[part.id];
+    if (cloth) {
+      for (let i = 0; i < pos.length; i++) pos[i] += cloth[i] || 0;
+    }
     weldSeam(part, pos);
     const tx = translation[0] || 0;
     const ty = translation[1] || 0;
@@ -658,6 +664,318 @@ function directionKey(push) {
   return [0, 1, 2].map((axis) => Math.round((push[axis] / len) * 2)).join(",");
 }
 
+function surfaceDensity(value) {
+  const density = Math.round(Number(value) || 6);
+  return Math.max(3, Math.min(12, density));
+}
+
+export function surfaceNodes(parts, density) {
+  const across = surfaceDensity(density);
+  const nodes = [];
+  parts.forEach((part) => {
+    if (!part.cols || !part.rows) return;
+    const down = Math.max(3, Math.round(across * part.rows / part.cols));
+    for (let j = 0; j < down; j++) {
+      for (let i = 0; i < across; i++) {
+        const gu = i / (across - 1);
+        if (gu > 0.985) continue;
+        const gv = j / (down - 1);
+        nodes.push({ id: `${part.id}:${i}:${j}`, part: part.id, gu, gv, i, j });
+      }
+    }
+  });
+  return nodes;
+}
+
+function sampleMesh(part, pos, gu, gv) {
+  const u = gu * (part.cols - 1);
+  const v = gv * (part.rows - 1);
+  const u0 = Math.max(0, Math.min(part.cols - 1, Math.floor(u)));
+  const v0 = Math.max(0, Math.min(part.rows - 1, Math.floor(v)));
+  const u1 = Math.min(part.cols - 1, u0 + 1);
+  const v1 = Math.min(part.rows - 1, v0 + 1);
+  const tu = u - u0;
+  const tv = v - v0;
+  const at = (uu, vv) => {
+    const index = (vv * part.cols + uu) * 3;
+    return [pos[index] || 0, pos[index + 1] || 0, pos[index + 2] || 0];
+  };
+  const a = at(u0, v0);
+  const b = at(u1, v0);
+  const c = at(u0, v1);
+  const d = at(u1, v1);
+  return [0, 1, 2].map((axis) => {
+    const top = a[axis] * (1 - tu) + b[axis] * tu;
+    const bottom = c[axis] * (1 - tu) + d[axis] * tu;
+    return top * (1 - tv) + bottom * tv;
+  });
+}
+
+function torsoShell(surface, point) {
+  const angle = Math.atan2(point[0], point[2]);
+  let skin = sampleRadius(surface.field, point[1], angle);
+  if (!(skin > 1)) skin = sampleRadius(surface.field, point[1], angle + 0.35);
+  if (!(skin > 1)) return null;
+  skin += surface.ease || 0;
+  return [Math.sin(angle) * Math.max(skin, 0.2), point[1], Math.cos(angle) * skin];
+}
+
+function armShell(arm, ease, point) {
+  const hit = closestPath(arm.path, point);
+  const radial = sub(point, hit.p);
+  const along = dot(radial, hit.d);
+  const perp = sub(radial, mul(hit.d, along));
+  const len = Math.hypot(perp[0], perp[1], perp[2]);
+  const skin = armBodyRadius(arm, hit.t) + ease;
+  const dir = len < 1e-4 ? [1, 0, 0] : [perp[0] / len, perp[1] / len, perp[2] / len];
+  return add(add(hit.p, mul(hit.d, along)), mul(dir, skin));
+}
+
+function easeShell(surface, partId, point) {
+  const ease = surface.ease || 0;
+  if (partId !== "body") {
+    const arm = (surface.arms || []).find((item) => item.id === partId);
+    return arm ? armShell(arm, ease, point) : point.slice();
+  }
+  const options = [];
+  const torso = torsoShell(surface, point);
+  if (torso) options.push(torso);
+  (surface.arms || []).forEach((arm) => options.push(armShell(arm, ease, point)));
+  if (!options.length) return point.slice();
+  options.sort((a, b) => gapOf(a, point) - gapOf(b, point));
+  return options[0];
+}
+
+function easeTolerance(surface) {
+  return Math.max(1.5, (surface.ease || 1) * 0.8);
+}
+
+function nodeLimit(surface, node) {
+  const tolerance = easeTolerance(surface);
+  return node.part === "body" && node.gv > 0.86 ? tolerance * 1.6 : tolerance;
+}
+
+function placeSurface(parts, posed, surface, density) {
+  const nodes = surfaceNodes(parts, density);
+  return nodes.map((node) => {
+    const part = parts.find((item) => item.id === node.part);
+    const mesh = posed.find((item) => item.id === node.part);
+    if (!part || !mesh) return { ...node, point: [0, 0, 0], easeGap: 0, restPoint: [0, 0, 0] };
+    const point = sampleMesh(part, mesh.pos, node.gu, node.gv);
+    const rest = sampleMesh(part, part.rest, node.gu, node.gv);
+    return { ...node, point, restPoint: rest, easeGap: gapOf(point, easeShell(surface, node.part, point)) };
+  });
+}
+
+const easeBaseline = new WeakMap();
+
+function baselineNodes(parts, surface, density) {
+  const key = surfaceDensity(density);
+  let bag = easeBaseline.get(surface);
+  if (!bag) {
+    bag = new Map();
+    easeBaseline.set(surface, bag);
+  }
+  if (bag.has(key)) return bag.get(key);
+  const posed = applyFit(parts, [], surface);
+  const nodes = placeSurface(parts, posed, surface, key);
+  bag.set(key, nodes);
+  return nodes;
+}
+
+function surfaceEdges(nodes, baseline) {
+  const byId = new Map(baseline.map((node) => [node.id, node]));
+  const edges = [];
+  nodes.forEach((node) => {
+    [[1, 0], [0, 1]].forEach(([di, dj]) => {
+      const next = nodes.find((item) => item.part === node.part && item.i === node.i + di && item.j === node.j + dj);
+      const base = byId.get(node.id);
+      const nextBase = next && byId.get(next.id);
+      if (!next || !base || !nextBase) return;
+      const rest = gapOf(base.point, nextBase.point);
+      if (rest < 0.4) return;
+      const live = gapOf(node.point, next.point);
+      edges.push({ id: `${node.id}>${next.id}`, a: node, b: next, rest, live, ratio: live / rest });
+    });
+  });
+  return edges;
+}
+
+function countedEdges(edges) {
+  const byPart = new Map();
+  edges.forEach((edge) => {
+    if (!byPart.has(edge.a.part)) byPart.set(edge.a.part, []);
+    byPart.get(edge.a.part).push(edge.rest);
+  });
+  const floor = new Map();
+  byPart.forEach((lengths, part) => {
+    const sorted = lengths.slice().sort((a, b) => a - b);
+    floor.set(part, (sorted[Math.floor(sorted.length / 2)] || 1) * 0.55);
+  });
+  return edges.filter((edge) => edge.rest >= (floor.get(edge.a.part) || 0));
+}
+
+function spacingFault(nodes, baseline) {
+  let worst = 0;
+  let faults = 0;
+  let low = Infinity;
+  let high = 0;
+  countedEdges(surfaceEdges(nodes, baseline)).forEach((edge) => {
+    const fault = Math.abs(Math.log(Math.max(edge.ratio, 0.05)));
+    if (fault > worst) worst = fault;
+    if (edge.ratio < low) low = edge.ratio;
+    if (edge.ratio > high) high = edge.ratio;
+    if (edge.ratio < 0.72 || edge.ratio > 1.5) faults += 1;
+  });
+  return { worst, faults, low: Number.isFinite(low) ? low : 1, high };
+}
+
+export function assessSurface(parts, posed, surface, density) {
+  const nodes = placeSurface(parts, posed, surface, surfaceDensity(density));
+  const tolerance = easeTolerance(surface);
+  const baseline = baselineNodes(parts, surface, density);
+  let worstEase = 0;
+  nodes.forEach((node) => {
+    if (node.easeGap > worstEase) worstEase = node.easeGap;
+  });
+  const spacing = spacingFault(nodes, baseline);
+  const easeOk = nodes.every((node) => node.easeGap <= nodeLimit(surface, node));
+  return {
+    density: surfaceDensity(density),
+    tolerance,
+    nodes,
+    worstEase,
+    spacingFaults: spacing.faults,
+    spacingLow: spacing.low,
+    spacingHigh: spacing.high,
+    ok: easeOk && spacing.faults === 0 && nodes.length > 0,
+  };
+}
+
+function clothArray(fit, part) {
+  fit.cloth = fit.cloth || {};
+  const count = part.cols * part.rows * 3;
+  if (!fit.cloth[part.id] || fit.cloth[part.id].length !== count) fit.cloth[part.id] = new Array(count).fill(0);
+  return fit.cloth[part.id];
+}
+
+function splatCloth(fit, parts, node, push) {
+  const part = parts.find((item) => item.id === node.part);
+  if (!part) return 0;
+  const cloth = clothArray(fit, part);
+  const u = node.gu * (part.cols - 1);
+  const v = node.gv * (part.rows - 1);
+  let u0 = Math.floor(u);
+  let v0 = Math.floor(v);
+  if (u0 >= part.cols - 1) u0 = part.cols - 2;
+  if (v0 >= part.rows - 1) v0 = part.rows - 2;
+  u0 = Math.max(0, u0);
+  v0 = Math.max(0, v0);
+  [[u0, v0], [u0 + 1, v0], [u0, v0 + 1], [u0 + 1, v0 + 1]].forEach(([uu, vv]) => {
+    const index = (vv * part.cols + uu) * 3;
+    cloth[index] += push[0];
+    cloth[index + 1] += push[1];
+    cloth[index + 2] += push[2];
+  });
+  return Math.hypot(push[0], push[1], push[2]);
+}
+
+function snapshotCloth(fit) {
+  if (!fit.cloth) return null;
+  return Object.fromEntries(Object.entries(fit.cloth).map(([id, values]) => [id, values.slice()]));
+}
+
+function restoreCloth(fit, snapshot) {
+  fit.cloth = snapshot ? Object.fromEntries(Object.entries(snapshot).map(([id, values]) => [id, values.slice()])) : null;
+}
+
+function posedSurface(fit, parts, surface, translation, density) {
+  const posed = applyFit(parts, fit.handles, surface, translation, { cloth: fit.cloth });
+  return placeSurface(parts, posed, surface, density);
+}
+
+function faultCount(edges) {
+  return countedEdges(edges).filter((edge) => edge.ratio < 0.72 || edge.ratio > 1.5).length;
+}
+
+function correctSurface(fit, parts, surface, density) {
+  const translation = fit.translation || [0, 0, 0];
+  const baseline = baselineNodes(parts, surface, density);
+  let moved = 0;
+  for (let wave = 0; wave < 4; wave++) {
+    const placed = posedSurface(fit, parts, surface, translation, density);
+    if (!placed.length) break;
+    const edges = surfaceEdges(placed, baseline);
+    const beforeEase = Math.max(...placed.map((node) => node.easeGap));
+    const beforeFaults = faultCount(edges);
+    const easeOk = placed.every((node) => node.easeGap <= nodeLimit(surface, node));
+    if (easeOk && beforeFaults === 0) break;
+    const index = new Map(placed.map((node, slot) => [node.id, slot]));
+    const pts = placed.map((node) => node.point.slice());
+    for (let iter = 0; iter < 16; iter++) {
+      placed.forEach((node, slot) => {
+        const shell = easeShell(surface, node.part, pts[slot]);
+        if (gapOf(pts[slot], shell) <= nodeLimit(surface, node)) return;
+        pts[slot] = [
+          pts[slot][0] + (shell[0] - pts[slot][0]) * 0.4,
+          pts[slot][1] + (shell[1] - pts[slot][1]) * 0.4,
+          pts[slot][2] + (shell[2] - pts[slot][2]) * 0.4,
+        ];
+      });
+      countedEdges(edges).forEach((edge) => {
+        const ia = index.get(edge.a.id);
+        const ib = index.get(edge.b.id);
+        const a = pts[ia];
+        const b = pts[ib];
+        const delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const live = Math.hypot(delta[0], delta[1], delta[2]) || 1;
+        const scale = (live - edge.rest) / live * 0.55;
+        for (let axis = 0; axis < 3; axis++) {
+          a[axis] += delta[axis] * scale * 0.5;
+          b[axis] -= delta[axis] * scale * 0.5;
+        }
+      });
+    }
+    const snapshot = snapshotCloth(fit);
+    let step = 0;
+    placed.forEach((node, slot) => {
+      const push = [pts[slot][0] - node.point[0], pts[slot][1] - node.point[1], pts[slot][2] - node.point[2]];
+      const len = Math.hypot(push[0], push[1], push[2]);
+      if (len < 0.08) return;
+      step = Math.max(step, splatCloth(fit, parts, node, [push[0] * 0.65, push[1] * 0.65, push[2] * 0.65]));
+    });
+    const after = posedSurface(fit, parts, surface, translation, density);
+    const afterEase = Math.max(...after.map((node) => node.easeGap));
+    const afterFaults = faultCount(surfaceEdges(after, baseline));
+    const improved = afterEase < beforeEase - 0.05 || (afterFaults < beforeFaults && afterEase <= beforeEase + 0.35);
+    if (!improved || step < 0.04) {
+      restoreCloth(fit, snapshot);
+      break;
+    }
+    moved = Math.max(moved, Math.max(step, beforeEase - afterEase));
+    if (after.every((node) => node.easeGap <= nodeLimit(surface, node)) && afterFaults === 0) break;
+  }
+  return moved;
+}
+
+export function commitSurface(fit, parts, surface, density) {
+  const posed = applyFit(parts, fit.handles, surface, fit.translation || [0, 0, 0], { cloth: fit.cloth });
+  const report = assessSurface(parts, posed, surface, density);
+  fit.surface = {
+    density: report.density,
+    set: report.ok,
+    tolerance: Math.round(report.tolerance * 100) / 100,
+    nodes: report.nodes.map((node) => ({
+      id: node.id,
+      part: node.part,
+      gu: Math.round(node.gu * 1000) / 1000,
+      gv: Math.round(node.gv * 1000) / 1000,
+      point: node.point.map((value) => Math.round(value * 100) / 100),
+    })),
+  };
+  return report;
+}
+
 function penetration(parts, posed, surface) {
   let total = 0;
   let worst = 0;
@@ -681,7 +999,7 @@ function penetration(parts, posed, surface) {
 
 function spreadClearance(fit, parts, surface, memory) {
   const translation = fit.translation || [0, 0, 0];
-  const posed = applyFit(parts, fit.handles, surface, translation, { clear: false });
+  const posed = applyFit(parts, fit.handles, surface, translation, { clear: false, cloth: fit.cloth });
   const before = penetration(parts, posed, surface);
   if (before.worst < 0.2) return 0;
   const acc = new Map();
@@ -733,7 +1051,7 @@ function spreadClearance(fit, parts, surface, memory) {
     moved = Math.max(moved, Math.hypot(push[0], push[1], push[2]) * scale);
   });
   if (!applied.length) return 0;
-  const after = penetration(parts, applyFit(parts, fit.handles, surface, translation, { clear: false }), surface);
+  const after = penetration(parts, applyFit(parts, fit.handles, surface, translation, { clear: false, cloth: fit.cloth }), surface);
   if (after.total > before.total * 0.92 && after.worst > before.worst - 0.05) {
     fit.handles.forEach((handle, index) => {
       handle.offset = snapshot[index];
@@ -753,7 +1071,7 @@ function spreadClearance(fit, parts, surface, memory) {
   return moved;
 }
 
-export function relaxStep(fit, parts, surface) {
+export function relaxStep(fit, parts, surface, extra) {
   fit.links = fit.links.filter((link) => link.type !== "point");
   const memory = memoryOf(fit);
   let moved = 0;
@@ -797,6 +1115,8 @@ export function relaxStep(fit, parts, surface) {
     moved = Math.max(moved, gap);
   });
   moved = Math.max(moved, spreadClearance(fit, parts, surface, memory));
+  const density = typeof extra === "number" ? extra : fit.surface?.density;
+  moved = Math.max(moved, correctSurface(fit, parts, surface, density || 6));
   return moved;
 }
 
