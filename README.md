@@ -1,117 +1,48 @@
-# HouseDye Portal
+# KnitForge CAD
 
-An independent, self-hostable **PHP / AJAX / HTML** portal for a yarn-dyeing
-business: a public CMS front page plus a secure **wholesaler ordering portal**
-and an admin back office. No framework and no external services — pure **PHP 8 +
-PDO/SQLite** — so it runs on a plain Ubuntu server with Apache or nginx.
+Self-hosted jumper pattern studio. Draft a sweater, grade it across sizes, chart stitches and colourwork, and export a multi-page PDF. Production runs on Apache and PHP 8.2+ with SQLite. No Node.js build is required.
 
-> The application lives in [`portal/`](portal/). The web root is
-> `portal/public/`. Server-side secrets (`portal/config/config.php`) and the
-> database (`portal/data/`) live **outside** the web root.
-
-## Features
-
-- **Overarching superuser** defined in `config/config.php` with a one-way bcrypt
-  hash. It is never stored in the database and no other user can view or change
-  it through the app. Utility `bin/hash.php` generates the hash.
-- **User classes**: superuser · admin · wholesale client · guest. Hardened
-  sessions, CSRF protection, bcrypt passwords.
-- **Public front page** (CMS): searchable products & bundles (title/description),
-  with **no prices or stock** shown publicly, and an "Apply for a wholesale
-  account" flow that creates a guest account.
-- **Approval workflow**: admins approve guests → wholesale clients, who then see
-  pricing, stock, ordering and their dashboard.
-- **Wholesale ordering**: catalog, cart, **bundles with minimum quantities**
-  (per-account override), checkout, order states **pending → provisioning**
-  (locked after provisioning), **per-client data isolation**, printable orders.
-- **Chatbox**: polling client↔support chat with a **native rule-based
-  auto-responder** (keyword smarts + offline holding message with your phone).
-- **Admin back office**: dashboard (pending applications, new orders sorted with
-  payment-pending first, chats needing replies, recent activity) and
-  spreadsheet-style AJAX grids for **Orders, Users, Products, Bundles** with
-  inline edit, sort, column hide/show, search, filter, archive/delete.
-- **Analytics** with a **native PHP rule-based NLP engine** (no external LLM):
-  ask in plain English (date presets incl. "this financial year", client
-  filters) to get tabulated results + inline **SVG charts**.
-- **Settings**: branding (logo, coral highlight color), contact/hours, wholesale
-  toggle + preface, and an HTML editor for the About/Contact/Products pages.
-- **Mobile**: token-authenticated JSON API + installable **PWA** (Android/iPhone)
-  with notifications, plus a Capacitor recipe for native App Store/Play Store
-  builds. See [`portal/mobile/README.md`](portal/mobile/README.md).
-- **Look & feel**: minimal all-white, black outline **inline SVG** icons, coral
-  highlight (configurable in Settings).
-
-## Quick start (local)
+## Install
 
 ```bash
-cd portal
-
-# 1) Create config + database (+ demo data), then set the superuser password.
-php bin/install.php --seed
-php bin/hash.php            # paste the printed hash into config/config.php
-                           # (superuser.password_hash) and set a real app_secret
-
-# 2) Run it (dev server). Web root is public/.
-php -S 127.0.0.1:8080 -t public
-# open http://127.0.0.1:8080/
+php install.php
 ```
 
-### Demo logins (from `--seed`)
+Or open `install.php` in a browser. That creates `data/knitforge.sqlite`.
 
-| Role | Login | Password |
-| --- | --- | --- |
-| Superuser | `superadmin` | *(the hash you set in config.php)* |
-| Admin | `admin@housedye.example` | `admin12345` |
-| Wholesale | `shop@example.com` | `shop12345` |
-| Guest (pending) | `pending@example.com` | `guest12345` |
-
-## Deploying on Ubuntu (Apache example)
+Point Apache's document root at this directory (PHP module or PHP-FPM). For a local check:
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y apache2 php php-sqlite3 php-mbstring libapache2-mod-php
-
-# Put the project somewhere like /var/www/housedye and point the vhost at public/
-sudo mkdir -p /var/www/housedye && sudo cp -r portal /var/www/housedye/
-
-# Configure + secure
-cd /var/www/housedye/portal
-sudo -u www-data php bin/install.php --seed
-sudo -u www-data php bin/hash.php     # set superuser hash in config/config.php
-sudo chown -R www-data:www-data data config
+php -S 127.0.0.1:8080
 ```
 
-Apache virtual host:
+Then open the printed URL.
 
-```apache
-<VirtualHost *:80>
-    ServerName portal.example.com
-    DocumentRoot /var/www/housedye/portal/public
-    <Directory /var/www/housedye/portal/public>
-        AllowOverride All
-        Require all granted
-    </Directory>
-</VirtualHost>
+## Studio
+
+- New jumper walks through construction, direction, seamless or seamed, pullover or cardigan, gauge, yarn, and sizes.
+- Constructions: raglan, circular yoke, set-in sleeve, drop shoulder, modified drop, saddle shoulder, and hybrid / contiguous.
+- The constraint solver recalculates mating panels when a measurement changes. Raglan edges share a row count. Set-in sleeve caps are matched to the armscye length. Drop shoulders shorten the knitted sleeve by the body overhang.
+- In the round, the garment is one yoke piece plus two sleeves. The yoke is a full circle with the neck cut out, and the body continues from that circle. Each sleeve is the round laid flat, and the join is marked on both edges.
+- Size tabs grade from 0–3 months through 14 years, then XS–5XL. Ease presets run from negative ease to oversized. Measurement limits cover that whole range.
+- 3D preview uses an Anny body for the active size, from infant to adult and for a female, male, or unisex shape. The jumper panels are placed around that body and projected onto it so the side seams meet and the fabric follows the body, with the pattern ease. Edit fit adds handles on the seams: drag one to slide the cloth over the figure, lift a point or a whole seam off the body, snap two seams or two handles from different panels together, then Relax to seat the cloth so it floats at the ease distance without cutting the body. Relax also checks an even surface grid on the panels and locks those points once they sit at the ease distance and stay evenly spaced. The grid density is a slider in edit fit. In that mode the view origin is the middle of the garment. The middle mouse orbits that centre, Ctrl and the middle mouse pan so up, down, left, and right follow the drag, and Ctrl and the left mouse orbit the garment at the height of the cursor. Shift and the middle mouse pan with left and right reversed. The Orbit panel can reverse pan and orbit on each axis, and it can hide the vertices on the far side of the view. Those choices are saved as the browser default. Relax drops the surface points and draws them inward at their own height until the cloth sits at the ease distance around the figure. Left and right arrows step to the next point on the seam; up and down arrows step through each seam. A point’s immediate neighbours draw in light blue. Drag the top edge of the preview to resize it. With the panels half transparent, seam points and edges stay visible and can be moved from the far side of the cloth. Drag a box to select points; the arrows sit at their centre. A selected seam turns green. Ctrl+X makes the panels half transparent, and Ctrl+W lays a wireframe over the view. The blue arrow moves the opposite way along its axis. Reset returns that size to the original drape and camera. Bake fit keeps that shape for the preview, and Edit fit opens the same handles again later. Drag orbits the camera around the garment centre (drag up looks from below), scroll zooms, and the middle mouse button pans. Close in, a knit stitch uses the V from the stockinette swatch. Adding a size copies stitch, colour, and cable repeats from the size you were editing.
+- Stitch, colourwork, and cable editors share a repeat library. Gansey stitch patterns, Norwegian colourwork, and Aran cables are already in the library. A motif is painted once, then placed on the garment. A placement can repeat all over, only left to right, or only top to bottom, and several placements can sit on the same panel.
+- The cable designer draws a cross (2, 3, 4, 6, or 8 stitches, front or back), a rope that repeats that cross down a column, a knit or purl ground, and a travelling twist. Flip lean swaps front and back on the selection.
+- Undo keeps 20 steps, including the 3D view. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
+- The studio opens in the light theme: a white ground, grey pieces, and a highlight colour from the project settings.
+- The drafting board pans and zooms. Schematic, stitch-symbol, and knitted-loop views share the same panels. The ease overlay compares body and garment at the bust, waist, upper arm, wrist, and neck.
+- Stitch editor: paint, marquee, flood fill, horizontal and vertical mirror, tile brush, and row or column insert and delete. Shortcuts follow the palette (K, P, O, Shift+O, I, D, T, C).
+- Colourwork designer: stranded or intarsia, palette suggestions, and floats longer than five stitches.
+- Written instructions update with the chart, including repeats and wrong-side flips for flat knitting.
+- Export Pattern (PDF) uses the bundled FPDF library in `lib/fpdf/`.
+
+Measurements are stored in centimetres. The `in` control only changes how they are displayed.
+
+## Checks
+
+```bash
+node bin/selfcheck.mjs
+php bin/selfcheck.php
 ```
 
-nginx + php-fpm: set `root .../portal/public;` and route requests to
-`index.php`. Because routing uses `?r=`, no rewrite rules are required.
-
-### Security notes
-- Keep `config/` and `data/` **outside** the document root (they already are).
-- Serve over **HTTPS** and set `session.cookie_secure => true` in `config.php`.
-- Change `app_secret` and the superuser password on install.
-- `config/config.php` and `data/*.sqlite` are git-ignored and must never be
-  committed or web-served.
-
-## Project layout
-
-```
-portal/
-├── public/            Web root (index.php front controller, assets, PWA, sw.js)
-├── app/               Controllers, Views, Auth, Database, NLP engine, Icons
-├── config/            config.sample.php (+ your config.php)  ← superuser + secrets
-├── migrations/        schema.sql + demo seed
-├── bin/               hash.php (hash generator), install.php (installer)
-└── mobile/            PWA notes + Capacitor recipe for native apps
-```
+`node` is only used for the math self-check. The running studio does not need it.

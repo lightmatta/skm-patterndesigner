@@ -1,9 +1,6 @@
-# Runtime data + local config (see portal/.gitignore for details)
-portal/data/*.sqlite
-portal/data/*.sqlite-wal
-portal/data/*.sqlite-shm
-portal/config/config.php
-
-# OS / editor noise
+/data/*.sqlite
+/data/*.sqlite-*
+/data/installed.lock
+/data/config.php
 .DS_Store
 *.log
