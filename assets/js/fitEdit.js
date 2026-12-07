@@ -731,6 +731,61 @@ function armShell(arm, ease, point) {
   return add(add(hit.p, mul(hit.d, along)), mul(dir, skin));
 }
 
+function radialOutside(surface, partId, point, shell) {
+  if (!shell) return false;
+  if (partId !== "body") {
+    const arm = (surface.arms || []).find((item) => item.id === partId);
+    if (!arm) return false;
+    const hit = closestPath(arm.path, point);
+    const radial = sub(point, hit.p);
+    const along = dot(radial, hit.d);
+    const perp = sub(radial, mul(hit.d, along));
+    const len = Math.hypot(perp[0], perp[1], perp[2]);
+    return len > armBodyRadius(arm, hit.t) + (surface.ease || 0) + 0.08;
+  }
+  return Math.hypot(point[0], point[2]) > Math.hypot(shell[0], shell[2]) + 0.08;
+}
+
+function inwardAtHeight(surface, partId, point) {
+  if (partId !== "body") {
+    const arm = (surface.arms || []).find((item) => item.id === partId);
+    if (arm) {
+      const hit = closestPath(arm.path, point);
+      const radial = sub(point, hit.p);
+      const along = dot(radial, hit.d);
+      const perp = sub(radial, mul(hit.d, along));
+      const len = Math.hypot(perp[0], perp[1], perp[2]) || 1;
+      return [-perp[0] / len, -perp[1] / len, -perp[2] / len];
+    }
+  }
+  const span = Math.hypot(point[0], point[2]) || 1;
+  return [-point[0] / span, 0, -point[2] / span];
+}
+
+function settleEase(surface, partId, point) {
+  const shell = easeShell(surface, partId, point);
+  if (gapOf(point, shell) <= easeTolerance(surface)) return point.slice();
+  if (!radialOutside(surface, partId, point, shell)) {
+    return [
+      point[0] + (shell[0] - point[0]) * 0.45,
+      point[1] + (shell[1] - point[1]) * 0.45,
+      point[2] + (shell[2] - point[2]) * 0.45,
+    ];
+  }
+  const inward = inwardAtHeight(surface, partId, point);
+  const gap = gapOf(point, shell);
+  const pull = Math.min(gap * 0.42, 1.6);
+  const drop = Math.min(0.55, gap * 0.22);
+  const next = [
+    point[0] + inward[0] * pull,
+    point[1] + inward[1] * pull - drop,
+    point[2] + inward[2] * pull,
+  ];
+  const landed = easeShell(surface, partId, next);
+  if (!radialOutside(surface, partId, next, landed)) return landed;
+  return next;
+}
+
 function easeShell(surface, partId, point) {
   const ease = surface.ease || 0;
   if (partId !== "body") {
@@ -916,11 +971,7 @@ function correctSurface(fit, parts, surface, density) {
       placed.forEach((node, slot) => {
         const shell = easeShell(surface, node.part, pts[slot]);
         if (gapOf(pts[slot], shell) <= nodeLimit(surface, node)) return;
-        pts[slot] = [
-          pts[slot][0] + (shell[0] - pts[slot][0]) * 0.4,
-          pts[slot][1] + (shell[1] - pts[slot][1]) * 0.4,
-          pts[slot][2] + (shell[2] - pts[slot][2]) * 0.4,
-        ];
+        pts[slot] = settleEase(surface, node.part, pts[slot]);
       });
       countedEdges(edges).forEach((edge) => {
         const ia = index.get(edge.a.id);
@@ -947,8 +998,9 @@ function correctSurface(fit, parts, surface, density) {
     const after = posedSurface(fit, parts, surface, translation, density);
     const afterEase = Math.max(...after.map((node) => node.easeGap));
     const afterFaults = faultCount(surfaceEdges(after, baseline));
-    const improved = afterEase < beforeEase - 0.05 || (afterFaults < beforeFaults && afterEase <= beforeEase + 0.35);
-    if (!improved || step < 0.04) {
+    const afterOk = after.every((node) => node.easeGap <= nodeLimit(surface, node)) && afterFaults === 0;
+    const improved = afterOk || afterEase < beforeEase - 0.05 || (afterFaults < beforeFaults && afterEase <= beforeEase + 0.35);
+    if (!improved || (!afterOk && step < 0.04)) {
       restoreCloth(fit, snapshot);
       break;
     }

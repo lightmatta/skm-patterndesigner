@@ -295,6 +295,16 @@ export function mountPreview(dock, api) {
     return garmentCenter();
   }
 
+  function farPoint(point) {
+    if (!nav.hideFar) return false;
+    const basis = cameraBasis(camera);
+    const center = garmentCenter();
+    const towardCamera = (point[0] - center[0]) * basis.back[0]
+      + (point[1] - center[1]) * basis.back[1]
+      + (point[2] - center[2]) * basis.back[2];
+    return towardCamera < -1.2;
+  }
+
   function captureView() {
     return {
       yaw: camera.yaw,
@@ -378,6 +388,7 @@ export function mountPreview(dock, api) {
       <label><input data-view="panY" type="checkbox" ${nav.panY ? "checked" : ""}> Reverse pan up / down</label>
       <label><input data-view="orbitX" type="checkbox" ${nav.orbitX ? "checked" : ""}> Reverse orbit left / right</label>
       <label><input data-view="orbitY" type="checkbox" ${nav.orbitY ? "checked" : ""}> Reverse orbit up / down</label>
+      <label><input data-view="hideFar" type="checkbox" ${nav.hideFar ? "checked" : ""}> Hide far side vertices</label>
       <p class="preview-orbit-note">Saved on this browser. Shift still flips pan left / right once more.</p>`;
   }
 
@@ -401,6 +412,7 @@ export function mountPreview(dock, api) {
       panY: nav.panY,
       orbitX: nav.orbitX,
       orbitY: nav.orbitY,
+      hideFar: nav.hideFar,
       density: nav.density,
     }));
   }
@@ -437,6 +449,7 @@ export function mountPreview(dock, api) {
       <button type="button" class="size-tab" data-fit="relax" ${editing ? "" : "disabled"}>Relax</button>
       <button type="button" class="size-tab" data-fit="bake" ${editing ? "" : "disabled"}>Bake fit</button>
       <button type="button" class="size-tab" data-fit="reset" ${editing ? "" : "disabled"}>Reset</button>
+      <button type="button" class="size-tab ${nav.hideFar ? "on" : ""}" data-fit="far">${nav.hideFar ? "Far side hidden" : "Hide far side"}</button>
       <label class="preview-note">Grid <input data-surface="density" type="range" min="3" max="12" step="1" value="${nav.density}" ${editing ? "" : "disabled"}> ${nav.density}</label>
       <span class="preview-note">${editing ? `Drag a box around points. A selected seam turns green. Neighbours turn light blue. Left and right step along the seam; up and down step through seams.${axisNote}${garmentGhost ? " Ghost on." : ""}${wireframe ? " Wireframe on." : ""}${surfaceNote}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
   }
@@ -507,7 +520,9 @@ export function mountPreview(dock, api) {
     const y = event.clientY - rect.top;
     let best = null;
     fit.handles.forEach((handle) => {
-      const screen = projectPoint(canvas, handlePoint(handle), lastMvp);
+      const point = handlePoint(handle);
+      if (farPoint(point)) return;
+      const screen = projectPoint(canvas, point, lastMvp);
       const dist = Math.hypot(screen.x - x, screen.y - y);
       if (dist < 16 && (!best || dist < best.dist)) best = { dist, ids: [handle.id] };
     });
@@ -521,8 +536,11 @@ export function mountPreview(dock, api) {
     seams.forEach((group) => {
       const ordered = group.slice().sort((a, b) => a.gu + a.gv - (b.gu + b.gv));
       for (let i = 0; i < ordered.length - 1; i++) {
-        const a = projectPoint(canvas, handlePoint(ordered[i]), lastMvp);
-        const b = projectPoint(canvas, handlePoint(ordered[i + 1]), lastMvp);
+        const aPoint = handlePoint(ordered[i]);
+        const bPoint = handlePoint(ordered[i + 1]);
+        if (farPoint(aPoint) && farPoint(bPoint)) continue;
+        const a = projectPoint(canvas, aPoint, lastMvp);
+        const b = projectPoint(canvas, bPoint, lastMvp);
         const dist = segmentDistance(x, y, a, b);
         if (dist < 12 && (!best || dist < best.dist)) best = { dist, ids: ordered.map((handle) => handle.id) };
       }
@@ -562,12 +580,14 @@ export function mountPreview(dock, api) {
       for (let index = 0; index < group.length - 1; index++) {
         const a = group[index];
         const b = group[index + 1];
+        if (farPoint(handlePoint(a)) && farPoint(handlePoint(b))) continue;
         const linked = (selected.has(a.id) && neighbors.has(b.id)) || (selected.has(b.id) && neighbors.has(a.id));
         const color = seamOn ? seamGreen : linked ? lightBlue : seamBlue;
         paintMarker(gl, markerLocs, [...handlePoint(a), ...handlePoint(b)], gl.LINES, color);
       }
     });
     fit.handles.forEach((handle) => {
+      if (farPoint(handlePoint(handle))) return;
       const on = selected.has(handle.id);
       const seamOn = fit.handles.filter((item) => item.part === handle.part && item.seam === handle.seam).every((item) => selected.has(item.id));
       const color = seamOn ? seamGreen : neighbors.has(handle.id) ? lightBlue : handle.lifted ? (on ? [0.9, 0.28, 0.16, 1] : [0.86, 0.52, 0.16, 1]) : (on ? [0.95, 0.48, 0.18, 1] : [0.24, 0.45, 0.86, 1]);
@@ -594,6 +614,7 @@ export function mountPreview(dock, api) {
           node.point[1] - session.center[1],
           node.point[2] - session.center[2],
         ];
+        if (farPoint(point)) return;
         paintMarker(gl, markerLocs, gem(point, dot), gl.TRIANGLES, settled ? [0.05, 0.78, 0.62, 1] : [0.95, 0.38, 0.1, 1]);
       });
     }
@@ -769,7 +790,9 @@ export function mountPreview(dock, api) {
     const bottom = Math.max(y0, y1);
     const ids = [];
     fit.handles.forEach((handle) => {
-      const screen = projectPoint(canvas, handlePoint(handle), lastMvp);
+      const point = handlePoint(handle);
+      if (farPoint(point)) return;
+      const screen = projectPoint(canvas, point, lastMvp);
       if (screen.x >= left && screen.x <= right && screen.y >= top && screen.y <= bottom) ids.push(handle.id);
     });
     if (add) {
@@ -1068,6 +1091,14 @@ export function mountPreview(dock, api) {
       const controls = controlsForPreview(liveFit(), editing);
       syncGarment(controls ? controls.handles : [], controls ? controls.translation : [0, 0, 0]);
       paintHud(doc);
+      paintFit();
+      draw();
+      return;
+    }
+    if (action === "far") {
+      nav.hideFar = !nav.hideFar;
+      saveNav();
+      paintOrbit();
       paintFit();
       draw();
       return;
@@ -1572,7 +1603,7 @@ function gem(center, radius) {
 const VIEW_KEY = "knitforge-view";
 
 function loadViewDefaults() {
-  const base = { panX: false, panY: false, orbitX: false, orbitY: false, density: 6 };
+  const base = { panX: false, panY: false, orbitX: false, orbitY: false, hideFar: false, density: 6 };
   try {
     const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || "{}");
     return {
@@ -1580,6 +1611,7 @@ function loadViewDefaults() {
       panY: Boolean(saved.panY),
       orbitX: Boolean(saved.orbitX),
       orbitY: Boolean(saved.orbitY),
+      hideFar: Boolean(saved.hideFar),
       density: Math.max(3, Math.min(12, Math.round(Number(saved.density) || base.density))),
     };
   } catch {
