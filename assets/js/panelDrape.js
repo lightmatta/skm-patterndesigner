@@ -338,7 +338,16 @@ export function drapeGarment(body, doc, solved) {
     const region = side < 0 ? 2 : 1;
     const geom = projectSleeve(body, path, region, ease, upperArm, wrist);
     const id = side < 0 ? "sleeveR" : "sleeveL";
-    return { id, path, geom };
+    const length = pathLength(path);
+    const bodyRadii = [];
+    for (let i = 0; i < 8; i++) {
+      const station = pointOn(path, (i / 7) * length);
+      const fallback = lerp(upperArm, wrist, i / 7);
+      let measured = armRadius(body, station.p, station.d, region, fallback);
+      if (!(measured > 0.6)) measured = fallback;
+      bodyRadii.push(measured);
+    }
+    return { id, path, geom, bodyRadii };
   });
   const raglan = doc.construction === "raglan" || doc.construction === "hybrid" ? 1 : 0;
   const yoke = doc.construction === "circular_yoke" ? 1 : 0;
@@ -371,6 +380,7 @@ export function drapeGarment(body, doc, solved) {
         path: entry.path,
         topRadius: upperArm,
         cuffRadius: wrist,
+        bodyRadii: entry.bodyRadii,
       })),
       targets: {
         bodyLength: length,

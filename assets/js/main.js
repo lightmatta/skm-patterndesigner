@@ -539,30 +539,51 @@ function onKey(event) {
   }
 }
 
+function snapshotEntry() {
+  return JSON.stringify({
+    doc: state.doc,
+    view: preview?.captureView?.() || null,
+  });
+}
+
+function readEntry(raw) {
+  const data = JSON.parse(raw);
+  if (data && data.doc && Array.isArray(data.doc.sizes)) return data;
+  return { doc: data, view: null };
+}
+
 function pushUndo() {
-  state.history.push(JSON.stringify(state.doc));
+  state.history.push(snapshotEntry());
   if (state.history.length > HISTORY_LIMIT) state.history.shift();
   state.future = [];
 }
 
 function undo() {
   if (!state.history.length) return;
-  state.future.push(JSON.stringify(state.doc));
+  const current = snapshotEntry();
+  const entry = readEntry(state.history.pop());
+  state.future.push(current);
   if (state.future.length > HISTORY_LIMIT) state.future.shift();
-  state.doc = JSON.parse(state.history.pop());
-  afterHistory();
+  state.doc = entry.doc;
+  afterHistory(entry.view);
 }
 
 function redo() {
   if (!state.future.length) return;
-  state.history.push(JSON.stringify(state.doc));
-  state.doc = JSON.parse(state.future.pop());
-  afterHistory();
+  const current = snapshotEntry();
+  const entry = readEntry(state.future.pop());
+  state.history.push(current);
+  if (state.history.length > HISTORY_LIMIT) state.history.shift();
+  state.doc = entry.doc;
+  afterHistory(entry.view);
 }
 
-function afterHistory() {
+function afterHistory(view) {
+  preview?.cancelMotion?.();
   recompute();
   updateChrome();
+  if (view) preview?.restoreView?.(view);
+  preview?.syncFromDocument?.();
   if (state.workspace === "layout") {
     renderRail();
     refreshStage();

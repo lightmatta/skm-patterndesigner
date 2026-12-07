@@ -145,12 +145,32 @@ function closestPath(path, point) {
   return best || { p: point, d: [0, -1, 0], t: 0, dist: 0 };
 }
 
+function torsoSkin(surface, y, angle) {
+  let skin = 0;
+  for (let step = -1; step <= 1; step++) {
+    const radius = sampleRadius(surface.field, y, angle + step * 0.18);
+    if (radius > skin) skin = radius;
+  }
+  if (!(skin > 1)) return 0;
+  return skin + (surface.ease || 0);
+}
+
+function armBodyRadius(arm, t) {
+  const radii = arm.bodyRadii;
+  if (radii && radii.length) {
+    const span = Math.max(0, Math.min(0.999, t)) * (radii.length - 1);
+    const index = Math.floor(span);
+    const next = Math.min(radii.length - 1, index + 1);
+    const mix = span - index;
+    return radii[index] * (1 - mix) + radii[next] * mix;
+  }
+  return lerp(arm.topRadius, arm.cuffRadius, t);
+}
+
 export function slideTorso(surface, point) {
   const angle = Math.atan2(point[0], point[2]);
-  let skin = sampleRadius(surface.field, point[1], angle);
-  if (!(skin > 1)) skin = sampleRadius(surface.field, point[1], angle + 0.45);
+  const skin = torsoSkin(surface, point[1], angle);
   if (!(skin > 1)) return point.slice();
-  skin += surface.ease;
   const radius = Math.max(Math.hypot(point[0], point[2]), skin);
   return [Math.sin(angle) * radius, point[1], Math.cos(angle) * radius];
 }
@@ -161,10 +181,59 @@ function clearOfArm(arm, ease, point) {
   const along = dot(radial, hit.d);
   const perp = sub(radial, mul(hit.d, along));
   const len = Math.hypot(perp[0], perp[1], perp[2]);
-  const skin = lerp(arm.topRadius, arm.cuffRadius, hit.t) + ease * 0.4;
-  if (len >= skin) return point.slice();
+  const skin = armBodyRadius(arm, hit.t) + ease;
+  if (len >= skin - 0.05) return point.slice();
   const dir = len < 1e-4 ? [1, 0, 0] : [perp[0] / len, perp[1] / len, perp[2] / len];
-  return add(point, mul(dir, skin - len));
+  return add(add(hit.p, mul(hit.d, along)), mul(dir, skin));
+}
+
+function armsFor(surface, partId) {
+  const arms = surface.arms || [];
+  if (partId === "body") return arms;
+  return arms.filter((arm) => arm.id === partId);
+}
+
+export function pushOutside(surface, partId, point) {
+  let next = point.slice();
+  const ease = surface.ease || 0;
+  for (let pass = 0; pass < 4; pass++) {
+    const before = next;
+    if (partId === "body") next = slideTorso(surface, next);
+    armsFor(surface, partId).forEach((arm) => {
+      const hit = closestPath(arm.path, next);
+      if (partId === "body" && hit.t < 0.14) return;
+      next = clearOfArm(arm, ease, next);
+    });
+    if (partId === "body") next = slideTorso(surface, next);
+    if (gapOf(next, before) < 0.04) break;
+  }
+  return next;
+}
+
+function torsoGap(surface, point) {
+  const skin = torsoSkin(surface, point[1], Math.atan2(point[0], point[2]));
+  if (!(skin > 1)) return 0;
+  return Math.max(0, skin - Math.hypot(point[0], point[2]));
+}
+
+function sleeveTorsoShift(samples, surface, arm) {
+  if (!arm) return 0;
+  let shift = [0, 0, 0];
+  let depth = 0;
+  samples.forEach((point) => {
+    const hit = closestPath(arm.path, point);
+    if (hit.t < 0.22) return;
+    const gap = torsoGap(surface, point);
+    if (gap <= depth) return;
+    const out = slideTorso(surface, point);
+    shift = [out[0] - point[0], 0, out[2] - point[2]];
+    depth = gap;
+  });
+  if (depth < 0.35) return 0;
+  samples.forEach((point, index) => {
+    samples[index] = [point[0] + shift[0], point[1], point[2] + shift[2]];
+  });
+  return depth;
 }
 
 export function slideArm(arm, ease, point) {
@@ -349,7 +418,86 @@ function skinGrid(pos, cols, rows) {
   return { nor, tan };
 }
 
-export function applyFit(parts, handles, surface, translation = [0, 0, 0]) {
+function gapOf(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function fixEdges(part, samples, surface) {
+  const { cols, rows } = part;
+  const id = (u, v) => v * cols + u;
+  let moved = 0;
+  const consider = (a, b) => {
+    const mid = [
+      (samples[a][0] + samples[b][0]) * 0.5,
+      (samples[a][1] + samples[b][1]) * 0.5,
+      (samples[a][2] + samples[b][2]) * 0.5,
+    ];
+    const out = pushOutside(surface, part.id, mid);
+    const shift = [out[0] - mid[0], out[1] - mid[1], out[2] - mid[2]];
+    const gap = Math.hypot(shift[0], shift[1], shift[2]);
+    if (gap < 0.12) return;
+    const scale = 0.65;
+    samples[a] = add(samples[a], mul(shift, scale));
+    samples[b] = add(samples[b], mul(shift, scale));
+    moved += gap;
+  };
+  for (let v = 0; v < rows; v++) {
+    for (let u = 0; u < cols; u++) {
+      if (u + 1 < cols) consider(id(u, v), id(u + 1, v));
+      if (v + 1 < rows) consider(id(u, v), id(u, v + 1));
+    }
+  }
+  return moved;
+}
+
+function enforceClearance(part, pos, surface, tx, ty, tz) {
+  const count = part.cols * part.rows;
+  const samples = new Array(count);
+  for (let vertex = 0; vertex < count; vertex++) {
+    const i = vertex * 3;
+    samples[vertex] = [pos[i] + tx, pos[i + 1] + ty, pos[i + 2] + tz];
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = 0;
+    for (let vertex = 0; vertex < count; vertex++) {
+      const next = pushOutside(surface, part.id, samples[vertex]);
+      const gap = gapOf(next, samples[vertex]);
+      if (gap > 0.02) {
+        samples[vertex] = next;
+        moved += gap;
+      }
+    }
+    if (part.id !== "body") {
+      const arm = (surface.arms || []).find((item) => item.id === part.id);
+      const nudged = sleeveTorsoShift(samples, surface, arm);
+      if (nudged > 0) {
+        moved += nudged;
+        for (let vertex = 0; vertex < count; vertex++) samples[vertex] = pushOutside(surface, part.id, samples[vertex]);
+      }
+    }
+    if (pass < 2) moved += fixEdges(part, samples, surface);
+    if (moved < 0.35) break;
+  }
+  for (let vertex = 0; vertex < count; vertex++) {
+    const i = vertex * 3;
+    pos[i] = samples[vertex][0];
+    pos[i + 1] = samples[vertex][1];
+    pos[i + 2] = samples[vertex][2];
+  }
+}
+
+function weldSeam(part, pos) {
+  for (let v = 0; v < part.rows; v++) {
+    const a = v * part.cols * 3;
+    const b = (v * part.cols + part.cols - 1) * 3;
+    pos[b] = pos[a];
+    pos[b + 1] = pos[a + 1];
+    pos[b + 2] = pos[a + 2];
+  }
+}
+
+export function applyFit(parts, handles, surface, translation = [0, 0, 0], options = {}) {
+  const clear = options.clear !== false;
   const posed = [];
   parts.forEach((part) => {
     const count = part.cols * part.rows;
@@ -411,18 +559,19 @@ export function applyFit(parts, handles, surface, translation = [0, 0, 0]) {
       pos[i + 1] = point[1];
       pos[i + 2] = point[2];
     });
-    for (let v = 0; v < part.rows; v++) {
-      const a = (v * part.cols) * 3;
-      const b = (v * part.cols + part.cols - 1) * 3;
-      pos[b] = pos[a];
-      pos[b + 1] = pos[a + 1];
-      pos[b + 2] = pos[a + 2];
+    weldSeam(part, pos);
+    const tx = translation[0] || 0;
+    const ty = translation[1] || 0;
+    const tz = translation[2] || 0;
+    if (clear) enforceClearance(part, pos, surface, tx, ty, tz);
+    else {
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i] += tx;
+        pos[i + 1] += ty;
+        pos[i + 2] += tz;
+      }
     }
-    for (let i = 0; i < pos.length; i += 3) {
-      pos[i] += translation[0] || 0;
-      pos[i + 1] += translation[1] || 0;
-      pos[i + 2] += translation[2] || 0;
-    }
+    weldSeam(part, pos);
     const skinned = skinGrid(pos, part.cols, part.rows);
     posed.push({ id: part.id, pos, nor: skinned.nor, tan: skinned.tan });
   });
@@ -480,24 +629,174 @@ export function restTargets(parts, surface) {
   return out;
 }
 
+const relaxMemory = new WeakMap();
+
+function memoryOf(fit) {
+  let memory = relaxMemory.get(fit);
+  if (!memory) {
+    memory = new Map();
+    relaxMemory.set(fit, memory);
+  }
+  return memory;
+}
+
+function recordOf(memory, id) {
+  let record = memory.get(id);
+  if (!record) {
+    record = { frozen: [false, false, false], blocked: new Set() };
+    memory.set(id, record);
+  }
+  return record;
+}
+
+function offsetDelta(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function directionKey(push) {
+  const len = Math.hypot(push[0], push[1], push[2]) || 1;
+  return [0, 1, 2].map((axis) => Math.round((push[axis] / len) * 2)).join(",");
+}
+
+function penetration(parts, posed, surface) {
+  let total = 0;
+  let worst = 0;
+  parts.forEach((part) => {
+    const mesh = posed.find((item) => item.id === part.id);
+    if (!mesh) return;
+    const count = part.cols * part.rows;
+    for (let vertex = 0; vertex < count; vertex++) {
+      const i = vertex * 3;
+      const point = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+      const out = pushOutside(surface, part.id, point);
+      const gap = gapOf(out, point);
+      if (gap > 0.12) {
+        total += gap;
+        if (gap > worst) worst = gap;
+      }
+    }
+  });
+  return { total, worst };
+}
+
+function spreadClearance(fit, parts, surface, memory) {
+  const translation = fit.translation || [0, 0, 0];
+  const posed = applyFit(parts, fit.handles, surface, translation, { clear: false });
+  const before = penetration(parts, posed, surface);
+  if (before.worst < 0.2) return 0;
+  const acc = new Map();
+  parts.forEach((part) => {
+    const mesh = posed.find((item) => item.id === part.id);
+    if (!mesh) return;
+    const local = fit.handles.filter((handle) => handle.part === part.id);
+    for (let v = 0; v < part.rows; v++) {
+      for (let u = 0; u < part.cols; u++) {
+        const i = (v * part.cols + u) * 3;
+        const point = [mesh.pos[i], mesh.pos[i + 1], mesh.pos[i + 2]];
+        const out = pushOutside(surface, part.id, point);
+        const push = [out[0] - point[0], out[1] - point[1], out[2] - point[2]];
+        const gap = Math.hypot(push[0], push[1], push[2]);
+        if (gap < 0.18) continue;
+        const gu = u / (part.cols - 1);
+        const gv = v / (part.rows - 1);
+        local.forEach((handle) => {
+          const dist = Math.hypot(gu - handle.gu, gv - handle.gv);
+          const weight = Math.exp(-(dist * dist) / (0.16 * 0.16));
+          if (weight < 0.08) return;
+          const bin = acc.get(handle.id) || [0, 0, 0, 0];
+          bin[0] += push[0] * weight;
+          bin[1] += push[1] * weight;
+          bin[2] += push[2] * weight;
+          bin[3] += weight;
+          acc.set(handle.id, bin);
+        });
+      }
+    }
+  });
+  const snapshot = fit.handles.map((handle) => handle.offset.slice());
+  const applied = [];
+  let moved = 0;
+  fit.handles.forEach((handle) => {
+    const bin = acc.get(handle.id);
+    if (!bin || bin[3] < 0.08) return;
+    const push = [bin[0] / bin[3], bin[1] / bin[3], bin[2] / bin[3]];
+    const key = directionKey(push);
+    const record = recordOf(memory, handle.id);
+    if (record.frozen.every(Boolean) || record.blocked.has(key)) return;
+    const scale = 0.5;
+    handle.offset = [
+      handle.offset[0] + push[0] * scale,
+      handle.offset[1] + push[1] * scale,
+      handle.offset[2] + push[2] * scale,
+    ];
+    applied.push({ id: handle.id, key });
+    moved = Math.max(moved, Math.hypot(push[0], push[1], push[2]) * scale);
+  });
+  if (!applied.length) return 0;
+  const after = penetration(parts, applyFit(parts, fit.handles, surface, translation, { clear: false }), surface);
+  if (after.total > before.total * 0.92 && after.worst > before.worst - 0.05) {
+    fit.handles.forEach((handle, index) => {
+      handle.offset = snapshot[index];
+    });
+    applied.forEach((item) => recordOf(memory, item.id).blocked.add(item.key));
+    return 0;
+  }
+  applied.forEach((item) => {
+    const record = recordOf(memory, item.id);
+    const handle = fit.handles.find((entry) => entry.id === item.id);
+    const prior = snapshot[fit.handles.indexOf(handle)];
+    if (!handle || !prior) return;
+    for (let axis = 0; axis < 3; axis++) {
+      if (Math.abs(handle.offset[axis] - prior[axis]) > 0.12) record.frozen[axis] = true;
+    }
+  });
+  return moved;
+}
+
 export function relaxStep(fit, parts, surface) {
   fit.links = fit.links.filter((link) => link.type !== "point");
+  const memory = memoryOf(fit);
   let moved = 0;
   fit.handles.forEach((handle) => {
     const before = handle.offset.slice();
     const part = parts.find((item) => item.id === handle.part);
     if (!part) return;
     const rest = restPoint(part, handle);
-    handle.offset = handle.offset.map((value) => value * 0.55);
+    const record = recordOf(memory, handle.id);
+    const eased = [0, 1, 2].map((axis) => (record.frozen[axis] ? before[axis] : before[axis] * 0.55));
     handle.lifted = false;
-    let point = add(rest, handle.offset);
-    const cleared = handle.part === "body" ? slideTorso(surface, point) : slidePoint(surface, handle, point);
-    const gap = Math.hypot(cleared[0] - point[0], cleared[1] - point[1], cleared[2] - point[2]);
-    if (gap > 0.25 && Math.hypot(point[0], point[2]) < Math.hypot(cleared[0], cleared[2])) point = cleared;
-    handle.offset = sub(point, rest);
-    moved = Math.max(moved, Math.hypot(handle.offset[0] - before[0], handle.offset[1] - before[1], handle.offset[2] - before[2]));
+    const easedPoint = add(rest, eased);
+    const outside = pushOutside(surface, handle.part, easedPoint);
+    const buried = gapOf(easedPoint, outside);
+    if (buried > 0.2) {
+      const held = record.frozen.every(Boolean);
+      if (held && buried < 1.25) handle.offset = before.slice();
+      else {
+        record.frozen = [true, true, true];
+        handle.offset = sub(outside, rest);
+      }
+    } else handle.offset = eased;
+    moved = Math.max(moved, offsetDelta(handle.offset, before));
   });
   settleLinks(fit, parts, surface, true);
+  fit.handles.forEach((handle) => {
+    const part = parts.find((item) => item.id === handle.part);
+    if (!part) return;
+    const record = recordOf(memory, handle.id);
+    if (record.frozen.every(Boolean)) return;
+    const rest = restPoint(part, handle);
+    const point = add(rest, handle.offset);
+    const out = pushOutside(surface, handle.part, point);
+    const gap = gapOf(out, point);
+    if (gap <= 0.2) return;
+    const before = handle.offset.slice();
+    handle.offset = sub(out, rest);
+    for (let axis = 0; axis < 3; axis++) {
+      if (Math.abs(handle.offset[axis] - before[axis]) > 0.12) record.frozen[axis] = true;
+    }
+    moved = Math.max(moved, gap);
+  });
+  moved = Math.max(moved, spreadClearance(fit, parts, surface, memory));
   return moved;
 }
 

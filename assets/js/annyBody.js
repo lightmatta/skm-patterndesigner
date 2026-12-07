@@ -92,12 +92,13 @@ export async function loadAnnyBody(form, sizeCode) {
 
 export function annyGeom(body) {
   const count = body.pos.length / 3;
-  const tan = new Float32Array(body.pos.length);
+  const pos = Float32Array.from(body.pos);
+  const tan = new Float32Array(pos.length);
   const uv = new Float32Array(count * 2);
   for (let i = 0; i < count; i++) tan[i * 3] = 1;
   return {
-    pos: body.pos,
-    nor: normalsOf(body.pos, body.faces),
+    pos,
+    nor: normalsOf(pos, body.faces),
     tan,
     uv,
     idx: body.faces,

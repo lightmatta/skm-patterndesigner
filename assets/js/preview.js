@@ -22,7 +22,7 @@ import {
 /**
  * Orbit preview. The dress form is lofted from the size chart, and the
  * knitted shell sits over it by the pattern ease. The camera orbits the
- * garment centre. Zooming in samples a yarn-fibre atlas and its normal map.
+ * middle of the garment. Zooming in samples a yarn-fibre atlas and its normal map.
  */
 export function mountPreview(dock, api) {
   dock.innerHTML = `<div class="preview-resize" title="Drag to resize the preview"></div><canvas class="preview-canvas"></canvas><div class="preview-marquee"></div><div class="preview-hud"></div><div class="preview-fit"></div>`;
@@ -44,6 +44,7 @@ export function mountPreview(dock, api) {
   let wireframe = false;
   let relaxFrame = 0;
   let lastMvp = null;
+  let preserveView = false;
   const abort = new AbortController();
   const listen = { signal: abort.signal };
 
@@ -172,6 +173,20 @@ export function mountPreview(dock, api) {
           idx: part.geom.idx,
         })),
       };
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      let samples = 0;
+      session.parts.forEach((part) => {
+        const rest = part.rest;
+        for (let i = 0; i < rest.length; i += 3) {
+          sx += rest[i];
+          sy += rest[i + 1];
+          sz += rest[i + 2];
+          samples += 1;
+        }
+      });
+      session.mid = samples ? [sx / samples, sy / samples, sz / samples] : center.slice();
       session.targets = restTargets(session.parts, session.surface);
       const { doc: live, solved: liveSolved } = api.get();
       if (editing) ensureFit(live, liveSolved.sizeCode, session.parts);
@@ -180,18 +195,25 @@ export function mountPreview(dock, api) {
       else if (editing) syncGarment([], [0, 0, 0]);
     }
     selection = selection.filter((id) => liveFit()?.handles?.some((handle) => handle.id === id));
+    const keepView = preserveView ? captureView() : null;
+    preserveView = false;
     if (camera.source !== model.source) {
       camera.distance = model.source === "anny" ? 340 : 118;
       camera.source = model.source;
       camera.fitted = true;
     }
-    if (camera.size !== solved.sizeCode) {
+    const middle = garmentCenter();
+    if (keepView) {
+      applyView(keepView);
+      camera.anchored = true;
+    } else if (camera.size !== solved.sizeCode || !camera.anchored) {
       camera.panX = 0;
       camera.panY = 0;
       camera.panZ = 0;
-      camera.pivot = [0, 0, 0];
-      camera.size = solved.sizeCode;
+      camera.pivot = middle.slice();
+      camera.anchored = true;
     }
+    camera.size = solved.sizeCode;
     camera.home = {
       yaw: 0.55,
       pitch: 0.22,
@@ -200,7 +222,7 @@ export function mountPreview(dock, api) {
       panX: 0,
       panY: 0,
       panZ: 0,
-      pivot: [0, 0, 0],
+      pivot: middle.slice(),
     };
     paintHud(doc);
     paintFit();
@@ -252,8 +274,72 @@ export function mountPreview(dock, api) {
     return translation;
   }
 
+  function garmentCenter() {
+    if (!session?.mid || !session.center) return [0, 0, 0];
+    const shift = garmentShift();
+    return [
+      session.mid[0] + (shift[0] || 0) - session.center[0],
+      session.mid[1] + (shift[1] || 0) - session.center[1],
+      session.mid[2] + (shift[2] || 0) - session.center[2],
+    ];
+  }
+
   function objectCenter() {
-    return garmentShift().slice();
+    return garmentCenter();
+  }
+
+  function captureView() {
+    return {
+      yaw: camera.yaw,
+      pitch: camera.pitch,
+      distance: camera.distance,
+      fov: camera.fov,
+      panX: camera.panX,
+      panY: camera.panY,
+      panZ: camera.panZ || 0,
+      pivot: (camera.pivot || garmentCenter()).slice(),
+      selection: selection.slice(),
+      modelSelected,
+    };
+  }
+
+  function applyView(view) {
+    if (!view) return;
+    camera.yaw = view.yaw ?? camera.yaw;
+    camera.pitch = view.pitch ?? camera.pitch;
+    camera.distance = view.distance ?? camera.distance;
+    camera.fov = view.fov ?? camera.fov;
+    camera.panX = view.panX || 0;
+    camera.panY = view.panY || 0;
+    camera.panZ = view.panZ || 0;
+    if (Array.isArray(view.pivot) && view.pivot.length === 3) camera.pivot = view.pivot.slice();
+    if (Array.isArray(view.selection)) selection = view.selection.slice();
+    modelSelected = Boolean(view.modelSelected);
+  }
+
+  function restoreView(view) {
+    preserveView = true;
+    applyView(view);
+    paintFit();
+    draw();
+  }
+
+  function syncFromDocument() {
+    relaxFrame += 1;
+    if (!session) return;
+    const { doc, solved } = api.get();
+    if (!solved) return;
+    if (editing) ensureFit(doc, solved.sizeCode, session.parts);
+    const controls = controlsForPreview(liveFit(), editing);
+    syncGarment(controls ? controls.handles : [], controls ? controls.translation : [0, 0, 0]);
+    selection = selection.filter((id) => liveFit()?.handles?.some((handle) => handle.id === id));
+    paintFit();
+    draw();
+  }
+
+  function cancelMotion() {
+    relaxFrame += 1;
+    dragging = null;
   }
 
   function paintHud(doc) {
@@ -262,7 +348,7 @@ export function mountPreview(dock, api) {
     const tone = doc.settings?.bodyTone || "#d7d0c4";
     const opacity = doc.settings?.bodyOpacity ?? 1;
     const navigate = editing
-      ? "Ctrl+left orbits the garment at the cursor · Ctrl+middle orbits the garment · Shift+middle pans, left-right reversed · Ctrl+X ghost · Ctrl+W wire"
+      ? "View origin is the garment centre · Ctrl+middle pans with the cursor · Ctrl+left orbits at the cursor height · Shift+middle pans, left-right reversed · arrows step seams · Ctrl+X ghost · Ctrl+W wire"
       : "Drag to rotate · scroll to zoom · middle mouse to pan · Ctrl+X ghost · Ctrl+W wire";
     hud.innerHTML = `<span class="preview-note">${navigate}</span>
       ${doc.sizes.map((size) => `<button type="button" class="size-tab ${size.code === doc.activeSize ? "on" : ""}" data-act="size" data-size="${escapeHtml(size.code)}">${escapeHtml(size.code)}</button>`).join("")}
@@ -302,7 +388,7 @@ export function mountPreview(dock, api) {
       <button type="button" class="size-tab" data-fit="relax" ${editing ? "" : "disabled"}>Relax</button>
       <button type="button" class="size-tab" data-fit="bake" ${editing ? "" : "disabled"}>Bake fit</button>
       <button type="button" class="size-tab" data-fit="reset" ${editing ? "" : "disabled"}>Reset</button>
-      <span class="preview-note">${editing ? `Drag a box around points. A selected seam turns green. Arrows move the selection.${axisNote}${garmentGhost ? " Ghost on." : ""}${wireframe ? " Wireframe on." : ""}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
+      <span class="preview-note">${editing ? `Drag a box around points. A selected seam turns green. Neighbours turn light blue. Left and right step along the seam; up and down step through seams.${axisNote}${garmentGhost ? " Ghost on." : ""}${wireframe ? " Wireframe on." : ""}` : baked ? "Baked fit for this size" : "Automatic drape"}</span>`;
   }
 
   function draw() {
@@ -407,18 +493,34 @@ export function mountPreview(dock, api) {
       if (!seams.has(key)) seams.set(key, []);
       seams.get(key).push(handle);
     });
+    const neighbors = new Set();
+    seams.forEach((group) => {
+      group.sort((a, b) => a.gu + a.gv - (b.gu + b.gv));
+      group.forEach((handle, index) => {
+        if (!selected.has(handle.id)) return;
+        [index - 1, index + 1].forEach((slot) => {
+          const other = group[slot];
+          if (other && !selected.has(other.id)) neighbors.add(other.id);
+        });
+      });
+    });
+    const seamBlue = [0.22, 0.4, 0.78, 0.95];
+    const lightBlue = [0.64, 0.86, 0.98, 1];
+    const seamGreen = [0.16, 0.74, 0.32, 1];
     seams.forEach((group) => {
       const seamOn = group.length > 0 && group.every((handle) => selected.has(handle.id));
-      const line = [];
-      group.sort((a, b) => a.gu + a.gv - (b.gu + b.gv)).forEach((handle) => {
-        line.push(...handlePoint(handle));
-      });
-      paintMarker(gl, markerLocs, line, gl.LINE_STRIP, seamOn ? [0.16, 0.74, 0.32, 1] : [0.22, 0.4, 0.78, 0.95]);
+      for (let index = 0; index < group.length - 1; index++) {
+        const a = group[index];
+        const b = group[index + 1];
+        const linked = (selected.has(a.id) && neighbors.has(b.id)) || (selected.has(b.id) && neighbors.has(a.id));
+        const color = seamOn ? seamGreen : linked ? lightBlue : seamBlue;
+        paintMarker(gl, markerLocs, [...handlePoint(a), ...handlePoint(b)], gl.LINES, color);
+      }
     });
     fit.handles.forEach((handle) => {
       const on = selected.has(handle.id);
       const seamOn = fit.handles.filter((item) => item.part === handle.part && item.seam === handle.seam).every((item) => selected.has(item.id));
-      const color = seamOn ? [0.16, 0.74, 0.32, 1] : handle.lifted ? (on ? [0.9, 0.28, 0.16, 1] : [0.86, 0.52, 0.16, 1]) : (on ? [0.95, 0.48, 0.18, 1] : [0.24, 0.45, 0.86, 1]);
+      const color = seamOn ? seamGreen : neighbors.has(handle.id) ? lightBlue : handle.lifted ? (on ? [0.9, 0.28, 0.16, 1] : [0.86, 0.52, 0.16, 1]) : (on ? [0.95, 0.48, 0.18, 1] : [0.24, 0.45, 0.86, 1]);
       const worldPerPx = 2 * Math.tan((camera.fov || 0.72) / 2) * camera.distance / Math.max(1, canvas.clientHeight);
       paintMarker(gl, markerLocs, gem(handlePoint(handle), Math.max(1.4, worldPerPx * 7)), gl.TRIANGLES, color);
     });
@@ -583,6 +685,57 @@ export function mountPreview(dock, api) {
     modelSelected = false;
   }
 
+  function seamKeys(fit) {
+    const keys = [];
+    fit.handles.forEach((handle) => {
+      const key = `${handle.part}:${handle.seam}`;
+      if (!keys.includes(key)) keys.push(key);
+    });
+    return keys;
+  }
+
+  function seamGroup(fit, key) {
+    const split = key.indexOf(":");
+    const part = key.slice(0, split);
+    const seam = key.slice(split + 1);
+    return fit.handles
+      .filter((handle) => handle.part === part && handle.seam === seam)
+      .sort((a, b) => a.gu + a.gv - (b.gu + b.gv));
+  }
+
+  function stepSelection(key) {
+    const fit = liveFit();
+    if (!fit?.handles?.length) return;
+    const seams = seamKeys(fit);
+    modelSelected = false;
+    if (key === "arrowup" || key === "arrowdown") {
+      const step = key === "arrowdown" ? 1 : -1;
+      let index = 0;
+      if (selection.length) {
+        const current = fit.handles.find((handle) => handle.id === selection[0]);
+        if (current) index = Math.max(0, seams.indexOf(`${current.part}:${current.seam}`));
+        index = (index + step + seams.length) % seams.length;
+      } else index = key === "arrowdown" ? 0 : seams.length - 1;
+      selection = seamGroup(fit, seams[index]).map((handle) => handle.id);
+      return;
+    }
+    if (!selection.length) {
+      const group = seamGroup(fit, seams[0]);
+      selection = [key === "arrowright" ? group[0].id : group[group.length - 1].id];
+      return;
+    }
+    const current = fit.handles.find((handle) => handle.id === selection[selection.length - 1]);
+    if (!current) return;
+    const group = seamGroup(fit, `${current.part}:${current.seam}`);
+    if (selection.length > 1) {
+      selection = [key === "arrowright" ? group[0].id : group[group.length - 1].id];
+      return;
+    }
+    let index = group.findIndex((handle) => handle.id === current.id);
+    index = (index + (key === "arrowright" ? 1 : -1) + group.length) % group.length;
+    selection = [group[index].id];
+  }
+
   function cursorHeightPivot(event) {
     const center = objectCenter();
     const basis = cameraBasis(camera);
@@ -635,12 +788,7 @@ export function mountPreview(dock, api) {
       if (event.shiftKey) {
         dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: true, reverseY: true };
       } else if (event.ctrlKey) {
-        const center = objectCenter();
-        camera.pivot = center;
-        camera.panX = 0;
-        camera.panY = 0;
-        camera.panZ = 0;
-        dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
+        dragging = { kind: "pan", x: event.clientX, y: event.clientY, panX: camera.panX, panY: camera.panY, panZ: camera.panZ || 0, reverseX: false, reverseY: true };
       } else {
         dragging = { kind: "orbit", x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
       }
@@ -710,6 +858,10 @@ export function mountPreview(dock, api) {
       if (dragging.active) showMarquee(dragging.cx, dragging.cy, point.x, point.y);
       return;
     }
+    if (!dragging.moved && (dragging.kind === "orbit" || dragging.kind === "pan" || dragging.kind === "view") && Math.hypot(dx, dy) > 1) {
+      dragging.moved = true;
+      api.history?.();
+    }
     if (dragging.kind === "fit" || dragging.kind === "model") {
       dragging.x = event.clientX;
       dragging.y = event.clientY;
@@ -722,8 +874,16 @@ export function mountPreview(dock, api) {
       if (fit && (dx || dy)) {
         let delta = worldDelta(camera, canvas, dx, dy, dragging.anchor || objectCenter());
         if (axis === "z") delta = [delta[0], delta[1], -delta[2]];
-        if (dragging.kind === "model") translateModel(fit, delta, axis);
-        else dragHandles(fit, session.parts, session.surface, dragging.ids, delta, axis);
+        if (dragging.kind === "model") {
+          const before = garmentCenter();
+          translateModel(fit, delta, axis);
+          const after = garmentCenter();
+          camera.pivot = [
+            (camera.pivot?.[0] || 0) + after[0] - before[0],
+            (camera.pivot?.[1] || 0) + after[1] - before[1],
+            (camera.pivot?.[2] || 0) + after[2] - before[2],
+          ];
+        } else dragHandles(fit, session.parts, session.surface, dragging.ids, delta, axis);
         syncGarment(fit.handles, fit.translation);
       }
     } else if (dragging.kind === "pan") {
@@ -764,6 +924,14 @@ export function mountPreview(dock, api) {
   window.addEventListener("keydown", (event) => {
     if (event.target?.closest?.("input, textarea, select")) return;
     const key = event.key.toLowerCase();
+    if (editing && !dragging && !event.ctrlKey && !event.metaKey && !event.altKey && key.startsWith("arrow")) {
+      event.preventDefault();
+      event.stopPropagation();
+      stepSelection(key);
+      paintFit();
+      draw();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "x" || key === "w") && !event.repeat) {
       event.preventDefault();
       event.stopPropagation();
@@ -832,12 +1000,14 @@ export function mountPreview(dock, api) {
     if (action === "relax") {
       api.history?.();
       const token = ++relaxFrame;
+      let passes = 0;
       const step = () => {
         if (token !== relaxFrame) return;
         const moved = relaxStep(fit, session.parts, session.surface, session.targets);
         syncGarment(fit.handles, fit.translation);
         draw();
-        if (moved > 0.18) requestAnimationFrame(step);
+        passes += 1;
+        if (moved > 0.18 && passes < 8) requestAnimationFrame(step);
         else {
           fit.handles.forEach((handle) => { handle.lifted = false; });
           syncGarment(fit.handles, fit.translation);
@@ -863,7 +1033,8 @@ export function mountPreview(dock, api) {
       camera.panX = 0;
       camera.panY = 0;
       camera.panZ = 0;
-      camera.pivot = [0, 0, 0];
+      camera.pivot = garmentCenter();
+      if (camera.home) camera.home.pivot = camera.pivot.slice();
       syncGarment([], [0, 0, 0]);
       paintHud(doc);
       paintFit();
@@ -902,6 +1073,10 @@ export function mountPreview(dock, api) {
   requestAnimationFrame(() => { resize(); draw(); });
   return {
     refresh,
+    syncFromDocument,
+    captureView,
+    restoreView,
+    cancelMotion,
     destroy() {
       abort.abort();
       release(gl, buffers);

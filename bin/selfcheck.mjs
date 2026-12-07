@@ -333,6 +333,25 @@ mover.bake = { handles: [] };
 resetFit(mover);
 check(mover.bake === null && mover.links.length === 0 && mover.translation.every((value) => value === 0), "reset clears the baked fit");
 check(mover.handles.every((handle) => !handle.lifted && handle.offset.every((value) => value === 0)), "reset restores the original handles");
+const sunk = createFit(fitParts);
+sunk.handles.forEach((handle) => {
+  if (handle.part !== "body") return;
+  const rest = restPoint(fitParts[0], handle);
+  handle.offset = [-rest[0] * 0.85, 0, -rest[2] * 0.85];
+});
+const clearedBody = applyFit(fitParts, sunk.handles, shell.surface).find((mesh) => mesh.id === "body");
+let buried = 0;
+for (let i = 0; i < clearedBody.pos.length; i += 9) {
+  const y = clearedBody.pos[i + 1];
+  if (y < 18 || y > 52) continue;
+  if (Math.hypot(clearedBody.pos[i], clearedBody.pos[i + 2]) < 12) buried += 1;
+}
+check(buried === 0, `clearance keeps the body panel off the figure (${buried} buried)`);
+let relaxPasses = 0;
+let relaxMoved = 1;
+for (; relaxPasses < 14 && relaxMoved > 0.15; relaxPasses += 1) relaxMoved = relaxStep(sunk, fitParts, shell.surface);
+check(relaxPasses < 14, `relax finishes without repeating (${relaxPasses} passes, last ${relaxMoved.toFixed(2)})`);
+check(relaxStep(sunk, fitParts, shell.surface) < 0.2, "a finished relax does not ease the same way again");
 
 const graded = defaultDocument({ sizes: ["M", "L"], activeSize: "M" });
 graded.library = [
